@@ -34,14 +34,24 @@ FinUI 组件类名未混淆，按名字定位；Glide 层被混淆，按签名�
 | 位置 | 作用 |
 |---|---|
 | `com.finshell.finui.widget.atomic.card.FinUINfcCardFaceView#showCardImg(String url, String title, boolean, int)` / `#setCardIconAndName(...)` | 卡包、首页轮播、详情页卡面；记录 URL + 卡名并替换 |
-| `com.finshell.finui.widget.atomic.FinBigCardFaceView#setCardFaceUrl(String)` | 交通卡详情（`BusDetailActivity`）；记录并替换 |
+| `com.nearme.common.domain.rsp.PayCardInfo#getCardImg()` | 在钱包进程内按 `appCode` 记住交通卡列表的原图地址，保持返回值不变 |
+| `SmartSelectCardViewHolder` 的组合管理绑定 | 组合页按交通卡 `aid/cardId` 关联卡包原图，绑定回收行时清理旧卡面 |
+| `com.finshell.finui.widget.atomic.FinBigCardFaceView#setCardFaceUrl(String)` | 交通卡详情优先匹配详情图，地址为空或未匹配时沿用同一张卡的列表配置 |
+| `CircleNetworkImageView#getUrl()` | 让交通卡详情页用原图地址判断是否需要刷新，避免把本地 URI 当作卡面变更 |
+| `CircleNetworkImageView` 的 `g1(String, int, boolean, …)` 及 Glide 监听器 `onLoadFailed` | 保留交通卡进场动画的回调，本地卡面加载失败时通过模块的图片提供器重试 |
 | `com.finshell.finui.widget.atomic.card.FinCustomCardView#setCardFaceUrl(String)` | 自定义卡视图；记录并替换 |
-| `com.finshell.finui.widget.imageview.CircleNetworkImageView` 中「首参 String、返回 Glide RequestBuilder」的方法（5.52 为 `A0/x0/y0`） | 所有 `setImageUrl` 路径的汇聚点（如 `NestNfcHeaderCardAdapter`）；只替换 |
+| `com.finshell.finui.widget.imageview.CircleNetworkImageView` 中「首参 String、返回 Glide RequestBuilder」的方法（5.52 为 `A0/x0/y0`） | 替换常规图片请求中的卡面地址（如 `NestNfcHeaderCardAdapter`） |
 | `com.finshell.finui.utils.CardCoverSettingUtil$Companion#fetchBrightness*` | 钱包按卡面亮度决定文字黑白，让它采样替换图 |
 | Glide `RequestManager.load(String/Object)`（设置里「全局 Glide 兜底」） | 由 RequestBuilder 的 `ComponentCallbacks2` 字段反推类型；默认关闭 |
 
-替换为本地图时会调用 `CircleNetworkImageView.setCompatibleSignature(false)`，否则模型被包成
-`GlideUrl`（`imageview.j`）无法加载 `content://`。
+加载本地卡面时会调用 `CircleNetworkImageView.setCompatibleSignature(false)`，避免开启了兼容签名的控件
+把 `content://` 包装成仅用于网络请求的 `GlideUrl`（`imageview.j`）。
+
+钱包 5.52.0 从卡包进入交通卡详情时通常只传 `appCode`。详情页的本地卡面通过卡包使用的
+`setImageUrlByTemp` 加载，按详情页控件的尺寸显示，无需开启「全局 Glide 兜底」。
+如果 Glide 报错，模块会在后台读取本地 PNG。仅当卡片、请求和当前配置仍然匹配时，才会把图片显示在详情页。
+
+智选卡组合页的交通卡条目来自另一套 `CardInfo` 模型，条目会保留 `aid/cardId` 但不保留 `appCode`。模块在 `SmartSelectCardViewHolder` 绑定行时用这两个标识关联卡包记录的原图，再复用同一套本地图片加载和失败重试逻辑。
 
 ## 在线卡面库
 
@@ -67,7 +77,7 @@ Provider 只接受本 App 与钱包的 uid。
 
 Android Studio（AGP 9.4 / Gradle 9.6 / Kotlin 2.4.10）。COUI 2.1.0 由 Kotlin 2.4 编译，Kotlin 不能低于 2.4。
 
-`./gradlew :app:testDebugUnitTest` 覆盖配置序列化与 URL 匹配。
+`./gradlew :app:testDebugUnitTest` 覆盖配置序列化、URL 匹配、交通卡详情页的卡面选择和刷新。
 
 ## 开源协议
 

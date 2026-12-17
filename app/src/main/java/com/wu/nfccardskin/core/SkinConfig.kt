@@ -136,6 +136,8 @@ object UrlKey {
 
     fun isOwnUrl(url: String): Boolean = url.startsWith("content://${Constants.AUTHORITY}")
 
+    fun isLocalImage(url: String): Boolean = url.startsWith(Constants.IMAGE_URI_PREFIX) || url == Constants.TEST_IMAGE_URI
+
     fun isHttp(url: String): Boolean = url.startsWith("http://") || url.startsWith("https://")
 
     /** Only real network images are worth listing as wallet card faces. */

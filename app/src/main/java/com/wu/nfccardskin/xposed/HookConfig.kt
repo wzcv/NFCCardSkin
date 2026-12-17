@@ -2,10 +2,13 @@ package com.wu.nfccardskin.xposed
 
 import android.content.Context
 import android.content.SharedPreferences
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import android.net.Uri
 import android.os.Bundle
 import com.wu.nfccardskin.core.Constants
 import com.wu.nfccardskin.core.SkinConfig
+import com.wu.nfccardskin.core.UrlKey
 import io.github.libxposed.api.XposedModule
 import java.util.concurrent.LinkedBlockingQueue
 import java.util.concurrent.ThreadPoolExecutor
@@ -80,6 +83,29 @@ class HookConfig(private val module: XposedModule) {
         if (context != null) return
         context = ctx.applicationContext ?: ctx
         refreshFromProvider(force = true)
+    }
+
+    /** Only used when the wallet failed to decode a local card face through Glide. */
+    internal fun readCardImage(model: String, onDecoded: (Bitmap) -> Unit) {
+        if (!UrlKey.isLocalImage(model)) return
+        val ctx = context ?: return
+        io.execute {
+            try {
+                // The provider serves the already cropped card PNG. Avoid Glide's transformations.
+                val bitmap = ctx.contentResolver.openInputStream(Uri.parse(model))?.use {
+                    BitmapFactory.decodeStream(it)
+                } ?: error("Cannot decode card PNG")
+                ctx.mainExecutor.execute {
+                    try {
+                        onDecoded(bitmap)
+                    } catch (t: Throwable) {
+                        XLog.w("Transit detail: cannot display local card image", t)
+                    }
+                }
+            } catch (t: Throwable) {
+                XLog.w("Transit detail: cannot read local card image", t)
+            }
+        }
     }
 
     /** The config to use right now. Never blocks. */

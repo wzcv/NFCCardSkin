@@ -1,11 +1,19 @@
 package com.wu.nfccardskin.xposed
 
+import android.app.Activity
 import android.app.Application
 import android.content.ComponentCallbacks2
 import android.content.Context
+import android.content.ContextWrapper
+import android.os.Parcel
+import android.widget.ImageView
+import android.view.View
+import android.view.ViewGroup
+import com.wu.nfccardskin.core.SkinConfig
 import com.wu.nfccardskin.core.UrlKey
 import io.github.libxposed.api.XposedInterface
 import io.github.libxposed.api.XposedModule
+import java.lang.ref.WeakReference
 import java.lang.reflect.Method
 import java.lang.reflect.Modifier
 import java.util.concurrent.ConcurrentHashMap
@@ -18,13 +26,13 @@ import java.util.concurrent.ConcurrentHashMap
  * Card face sources (record the URL + card name for the module UI, and replace it):
  *  - `com.finshell.finui.widget.atomic.card.FinUINfcCardFaceView#showCardImg(String url, String title, boolean, int)`
  *    and `#setCardIconAndName(String url, String title, boolean, int)`: card package, home carousel, detail.
- *  - `com.finshell.finui.widget.atomic.FinBigCardFaceView#setCardFaceUrl(String)`: transit card detail.
+ *  - `PayCardInfo#getCardImg()` and `FinBigCardFaceView#setCardFaceUrl(String)`: transit list / detail.
  *  - `com.finshell.finui.widget.atomic.card.FinCustomCardView#setCardFaceUrl(String)`.
  *
  * Sinks (replace only, nothing recorded):
  *  - `com.finshell.finui.widget.imageview.CircleNetworkImageView`: every instance method taking a String
- *    first and returning a Glide RequestBuilder (A0 / x0 / y0 in 5.52). All setImageUrl / e1 / g1 / Z0
- *    paths go through them, e.g. `NestNfcHeaderCardAdapter` calls `setImageUrl(nfcCard.getCardImg())`.
+ *    first and returning a Glide RequestBuilder (A0 / x0 / y0 in 5.52). The shared element transition
+ *    is handled before FinUI chooses between its SVG and bitmap paths.
  *  - `com.finshell.finui.utils.CardCoverSettingUtil$Companion#fetchBrightness*` / `analyze*`: the wallet
  *    samples the card face to choose black / white text, so it must sample the replacement.
  *  - optional (setting): Glide `RequestManager.load(String|Object)` for any other view.
@@ -36,6 +44,7 @@ class WalletHooker(
     private val initialContext: Context? = null,
 ) {
     val config = HookConfig(module)
+    private val transit = TransitCardFaces()
 
     @Volatile var installed = 0
         private set
@@ -53,7 +62,9 @@ class WalletHooker(
     fun start() {
         config.init()
         hookApplication()
+        hookTransitList()
         hookCardFaceViews()
+        hookSmartComposite()
         hookCircleNetworkImageView()
         hookBrightnessUtil()
         val cfg = config.current()
@@ -74,7 +85,10 @@ class WalletHooker(
         STATE_CONTEXT to config.context,
     )
 
-    fun close() = config.close()
+    fun close() {
+        transit.clear()
+        config.close()
+    }
 
     // ---------------------------------------------------------------- context
 
@@ -205,10 +219,186 @@ class WalletHooker(
                 XLog.w("${c.simpleName}#setCardFaceUrl not found")
                 null
             } ?: continue
+            if (c.simpleName == "FinBigCardFaceView" && hookTransitDetail(m)) continue
             hookArgs(m, "${c.simpleName}#setCardFaceUrl") { chain, n ->
                 replaceUrlArg(chain, n, index = 0, title = null, source = c.simpleName)
             }
         }
+    }
+
+    // The card package hands off only appCode. Observe the URL it displays without changing the
+    // model returned to the wallet or putting a module URI into the wallet's stored card data.
+    private fun hookTransitList() {
+        val card = findClass("com.nearme.common.domain.rsp.PayCardInfo") ?: return
+        try {
+            val type = card.getMethod("getCardType")
+            val code = card.getMethod("getAppCode")
+            val aid = card.methods.firstOrNull { it.name == "getAid" && it.parameterCount == 0 && it.returnType == String::class.java }
+            val cardId = card.methods.firstOrNull { it.name == "getCardId" && it.parameterCount == 0 && it.returnType == String::class.java }
+            hookStringResult(card.getDeclaredMethod("getCardImg")) { instance, url ->
+                // CardPackageContract.CARD_TYPE.TRAFFIC
+                if (type.invoke(instance) == "2") {
+                    transit.rememberCard(
+                        code.invoke(instance) as? String,
+                        url,
+                        aid?.invoke(instance) as? String,
+                        cardId?.invoke(instance) as? String,
+                    )
+                }
+                url
+            }
+        } catch (t: Throwable) {
+            XLog.w("Transit list unavailable, matching detail URLs only", t)
+        }
+    }
+
+    /**
+     * Smart composite rows are built from supercard.net.rsp.CardInfo. The row parcel keeps aid and
+     * cardId but drops appCode, so bind its image view before the wallet calls setImageUrl().
+     */
+    private fun hookSmartComposite() {
+        val holder = findClass("com.finshell.wallet.supercard.ui.viewholder.SmartSelectCardViewHolder") ?: return
+        val itemName = "com.finshell.wallet.supercard.ui.item.SmartSelectCardItem"
+        val bind = holder.declaredMethods.firstOrNull { method ->
+            method.returnType == Void.TYPE && method.parameterCount == 1 &&
+                method.parameterTypes[0].name == itemName
+        } ?: run {
+            XLog.w("SmartSelectCardViewHolder bind method not found")
+            return
+        }
+        hookMethod(bind, "SmartSelectCardViewHolder#" + bind.name) { chain ->
+            try {
+                val item = chain.getArg(0)
+                val row = item?.let(::readSmartSelectRow)
+                val image = findCircleImage(holderView(chain.thisObject))
+                if (image != null) {
+                    if (row?.cardType == "TRAFFIC") {
+                        row.cardImg?.takeIf(UrlKey::isCardCandidate)?.let {
+                            config.report(it, row.cardName?.takeIf(String::isNotBlank), "smart")
+                        }
+                        val face = transit.bind(
+                            image,
+                            config.current(),
+                            row.cardImg,
+                            null,
+                            row.aid,
+                            row.cardId,
+                        )
+                        XLog.d("Smart composite: hasUrl=" + !row.cardImg.isNullOrBlank() + ", matched=" + (face != null))
+                    } else {
+                        transit.unbind(image)
+                    }
+                }
+            } catch (t: Throwable) {
+                XLog.w("Smart composite bind failed, keeping wallet row", t)
+            }
+            chain.proceed()
+        }
+    }
+
+    private data class SmartSelectRow(
+        val cardImg: String?,
+        val cardName: String?,
+        val cardType: String?,
+        val aid: String?,
+        val cardId: String?,
+    )
+
+    private fun readSmartSelectRow(item: Any): SmartSelectRow? {
+        val write = item.javaClass.getMethod("writeToParcel", Parcel::class.java, Int::class.javaPrimitiveType)
+        val parcel = Parcel.obtain()
+        return try {
+            write.invoke(item, parcel, 0)
+            parcel.setDataPosition(0)
+            val image = parcel.readString()
+            val name = parcel.readString()
+            parcel.readInt() // position
+            parcel.readInt() // selectable
+            parcel.readString() // subtitle
+            val type = parcel.readString()
+            val aid = parcel.readString()
+            val cardId = parcel.readString()
+            SmartSelectRow(image, name, type, aid, cardId)
+        } finally {
+            parcel.recycle()
+        }
+    }
+
+    private fun holderView(holder: Any?): View? {
+        if (holder == null) return null
+        var c: Class<*>? = holder.javaClass
+        while (c != null) {
+            try {
+                val field = c.getDeclaredField("itemView")
+                field.isAccessible = true
+                return field.get(holder) as? View
+            } catch (_: NoSuchFieldException) {
+                c = c.superclass
+            } catch (_: Throwable) {
+                break
+            }
+        }
+        return holder.javaClass.methods.firstOrNull {
+            it.parameterCount == 0 && View::class.java.isAssignableFrom(it.returnType)
+        }?.let { runCatching { it.invoke(holder) as? View }.getOrNull() }
+    }
+
+    private fun findCircleImage(root: View?): Any? {
+        if (root == null) return null
+        val circle = findClass("com.finshell.finui.widget.imageview.CircleNetworkImageView")
+        if (circle?.isInstance(root) == true) return root
+        if (root is ViewGroup) {
+            for (i in 0 until root.childCount) {
+                findCircleImage(root.getChildAt(i))?.let { return it }
+            }
+        }
+        return null
+    }
+
+    private fun hookTransitDetail(setFace: Method): Boolean {
+        val view = setFace.declaringClass
+        val getImage: Method
+        val load: Method
+        try {
+            getImage = view.getMethod("getCardFaceView")
+            load = getImage.returnType.getMethod("setImageUrlByTemp", String::class.java)
+        } catch (t: Throwable) {
+            XLog.w("Transit image view unavailable, using URL replacement", t)
+            return false
+        }
+        return hookMethod(setFace, "FinBigCardFaceView#setCardFaceUrl") { chain ->
+            val url = chain.getArg(0) as? String
+            val face = try {
+                if (url != null && UrlKey.isCardCandidate(url)) config.report(url, null, view.simpleName)
+                val image = getImage.invoke(chain.thisObject) as? ImageView
+                val code = image?.context?.activity()?.intent?.getStringExtra("appCode")
+                val face = image?.let { transit.bind(it, config.current(), url, code) }
+                if (face?.local == true) {
+                    // The outer setter skips even local images when the wallet considers itself offline.
+                    // Use CardPackageListAdapter's Glide method at the detail view's own size.
+                    load.invoke(image, face.model)
+                }
+                face
+            } catch (t: Throwable) {
+                XLog.w("Transit detail load failed, keeping wallet call", t)
+                null
+            }
+            XLog.d("Transit detail: hasUrl=${!url.isNullOrBlank()}, matched=${face != null}, fromList=${face != null && url != face.source}")
+            when {
+                face == null -> chain.proceed()
+                face.local -> null
+                else -> chain.proceed(argsWith(chain, 1, 0, face.model))
+            }
+        }
+    }
+
+    private fun Context.activity(): Activity? {
+        var ctx = this
+        while (ctx is ContextWrapper) {
+            if (ctx is Activity) return ctx
+            ctx = ctx.baseContext ?: break
+        }
+        return null
     }
 
     /** Records [index] as a card face and returns the replaced argument array, or null to keep it. */
@@ -230,6 +420,12 @@ class WalletHooker(
 
     private fun hookCircleNetworkImageView() {
         val c = findClass("com.finshell.finui.widget.imageview.CircleNetworkImageView") ?: return
+        // BusDetailActivity compares both server and database refreshes against getUrl().
+        c.declaredMethods.firstOrNull {
+            it.name == "getUrl" && it.parameterCount == 0 && it.returnType == String::class.java
+        }?.let { getter ->
+            hookStringResult(getter) { image, url -> transit.walletUrl(image, config.current(), url) }
+        }
         val setCompat = try {
             c.getMethod("setCompatibleSignature", Boolean::class.javaPrimitiveType)
         } catch (_: Throwable) {
@@ -240,30 +436,96 @@ class WalletHooker(
             if (Modifier.isStatic(m.modifiers) || m.isSynthetic) continue
             val p = m.parameterTypes
             if (p.isEmpty() || p[0] != String::class.java) continue
+            // BusDetailActivity.y6 -> e1 -> g1 in 5.52. Keep the original callback and flags.
+            // An original .svg would otherwise skip the Glide builder methods below entirely.
+            if (m.returnType == Void.TYPE && p.size == 4 && p[1] == Int::class.javaPrimitiveType &&
+                p[2] == Boolean::class.javaPrimitiveType && p[3].isInterface &&
+                p[3].name.startsWith("com.finshell.finui.widget.imageview.")) {
+                hookArgs(m, "CircleNetworkImageView#${m.name}") { chain, n ->
+                    val url = chain.getArg(0) as? String
+                    val model = transit.modelFor(chain.thisObject, config.current(), url)
+                    model?.let { argsWith(chain, n, 0, it) }
+                }
+                continue
+            }
             if (!m.returnType.name.startsWith("com.bumptech.glide.")) continue
             count++
             hookArgs(m, "CircleNetworkImageView#${m.name}") { chain, n ->
                 val url = chain.getArg(0) as? String
                 // Dev option: list every network image, for cards shown by views we don't know.
-                if (url != null && config.current().recordAll && UrlKey.isCardCandidate(url)) {
+                val cfg = config.current()
+                if (url != null && cfg.recordAll && UrlKey.isCardCandidate(url)) {
                     config.report(url, null, "image")
                 }
-                val replacement = url?.let { replacementFor(it) }
-                if (replacement == null) {
-                    null
-                } else {
-                    // compatibleSignature wraps the model in a GlideUrl, which cannot load content://.
-                    if (!UrlKey.isHttp(replacement)) {
-                        try {
-                            setCompat?.invoke(chain.thisObject, false)
-                        } catch (_: Throwable) {
-                        }
-                    }
-                    argsWith(chain, n, 0, replacement)
+                val replacement = transit.modelFor(chain.thisObject, cfg, url)
+                    ?: url?.let { replacementFor(it, cfg) }
+                // An upstream card view may have already substituted the provider URI. A GlideUrl
+                // cannot load content://, even when this hook has no further replacement to make.
+                if ((replacement ?: url)?.let(UrlKey::isLocalImage) == true) {
+                    runCatching { setCompat?.invoke(chain.thisObject, false) }
                 }
+                replacement?.let { argsWith(chain, n, 0, it) }
             }
         }
         if (count == 0) XLog.w("CircleNetworkImageView: no Glide builder method matched")
+        hookTransitLoadFailure(c)
+    }
+
+    // The FinUI request listener receives the model and the Glide ViewTarget. Leave the wallet's
+    // callback and return value intact, including the shared element transition on failed loads.
+    private fun hookTransitLoadFailure(view: Class<*>) {
+        // FinUI has separate listener classes for SVG and regular images. Their reflection order
+        // is unspecified, so a first-match search can accidentally install only the SVG listener.
+        val failures = try {
+            view.declaredClasses.flatMap { nested ->
+                nested.declaredMethods.filter { m ->
+                    m.name == "onLoadFailed" && m.returnType == Boolean::class.javaPrimitiveType &&
+                        m.parameterCount == 4 && m.parameterTypes[1] == Any::class.java &&
+                        m.parameterTypes[2].name.startsWith("com.bumptech.glide.request.target.")
+                }
+            }
+        } catch (t: Throwable) {
+            XLog.w("Cannot inspect FinUI Glide listener", t)
+            return
+        }
+        if (failures.isEmpty()) XLog.w("FinUI Glide listener not found, local retry unavailable")
+
+        for (failure in failures) {
+            hookMethod(failure, "${failure.declaringClass.name}#onLoadFailed") { chain ->
+                val result = chain.proceed()
+                val model = chain.getArg(1) as? String
+                if (result == false && model != null && UrlKey.isLocalImage(model)) {
+                    try {
+                        chain.getArg(2)?.let { retryTransitImage(it, model) }
+                    } catch (t: Throwable) {
+                        XLog.w("Cannot retry transit detail image", t)
+                    }
+                }
+                result
+            }
+        }
+    }
+
+    private fun retryTransitImage(target: Any, model: String) {
+        val image = target.javaClass.getMethod("getView").invoke(target) as? ImageView ?: return
+        val face = transit.localFace(image, config.current(), model) ?: return
+        val getRequest = target.javaClass.getMethod("getRequest")
+        val request = WeakReference(getRequest.invoke(target) ?: return)
+        val weakTarget = WeakReference(target)
+        val weakImage = WeakReference(image)
+        XLog.d("Transit detail: retrying failed Glide load from provider")
+        config.readCardImage(model) { bitmap ->
+            // Glide stores the current request on the view. A transition or another bind can
+            // supersede this request while the provider is being read on the background thread.
+            val current = weakImage.get() ?: return@readCardImage
+            if (!current.isAttachedToWindow || transit.localFace(current, config.current(), model) !== face) return@readCardImage
+            val activity = current.context.activity()
+            if (activity != null && (activity.isFinishing || activity.isDestroyed)) return@readCardImage
+            val original = request.get() ?: return@readCardImage
+            if (getRequest.invoke(weakTarget.get() ?: return@readCardImage) !== original) return@readCardImage
+            current.setImageBitmap(bitmap)
+            XLog.d("Transit detail: local retry displayed")
+        }
     }
 
     private fun hookBrightnessUtil() {
@@ -314,8 +576,8 @@ class WalletHooker(
 
     // ---------------------------------------------------------------- helpers
 
-    private fun replacementFor(url: String): String? {
-        val r = config.current().replacementFor(url)
+    private fun replacementFor(url: String, cfg: SkinConfig = config.current()): String? {
+        val r = cfg.replacementFor(url)
         if (r != null) XLog.d("replace $url -> $r")
         return r
     }
@@ -356,24 +618,45 @@ class WalletHooker(
         prepare: (chain: XposedInterface.Chain, argCount: Int) -> Array<Any?>?,
     ) {
         val argCount = method.parameterTypes.size
+        hookMethod(method, label) { chain ->
+            val args = try {
+                prepare(chain, argCount)
+            } catch (t: Throwable) {
+                XLog.e("$label: module error, keeping original call", t)
+                null
+            }
+            if (args == null) chain.proceed() else chain.proceed(args)
+        }
+    }
+
+    private fun hookStringResult(method: Method, transform: (Any, String?) -> String?) {
+        val label = "${method.declaringClass.simpleName}#${method.name}"
+        hookMethod(method, label) { chain ->
+            val result = chain.proceed()
+            val instance = chain.thisObject
+            if (instance == null || (result != null && result !is String)) return@hookMethod result
+            try {
+                transform(instance, result)
+            } catch (t: Throwable) {
+                XLog.w("$label: keeping wallet result", t)
+                result
+            }
+        }
+    }
+
+    private fun hookMethod(method: Method, label: String, body: (XposedInterface.Chain) -> Any?): Boolean {
         try {
             hookWith(method,
                 object : XposedInterface.Hooker {
-                    override fun intercept(chain: XposedInterface.Chain): Any? {
-                        val args = try {
-                            prepare(chain, argCount)
-                        } catch (t: Throwable) {
-                            XLog.e("$label: module error, keeping original call", t)
-                            null
-                        }
-                        return if (args == null) chain.proceed() else chain.proceed(args)
-                    }
+                    override fun intercept(chain: XposedInterface.Chain): Any? = body(chain)
                 },
             )
             installed++
             XLog.i("hooked $label")
+            return true
         } catch (t: Throwable) {
             XLog.e("hook failed: $label", t)
+            return false
         }
     }
 }
