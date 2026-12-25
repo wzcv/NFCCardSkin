@@ -1,8 +1,8 @@
 [versions]
 agp = "9.4.0"
-# COUI 2.1.0 is compiled with Kotlin 2.4, so the app must use >= 2.4 to read its metadata.
+# COUI-Kit 17.0.1 is compiled with Kotlin 2.4, so the app must use >= 2.4 to read its metadata.
 kotlin = "2.4.10"
-coui = "2.1.0"
+couiKit = "17.0.1"
 coreKtx = "1.17.0"
 activityCompose = "1.13.0"
 lifecycle = "2.10.0"
@@ -21,13 +21,12 @@ androidx-lifecycle-runtime-ktx = { group = "androidx.lifecycle", name = "lifecyc
 androidx-compose-bom = { group = "androidx.compose", name = "compose-bom", version.ref = "composeBom" }
 androidx-compose-ui = { group = "androidx.compose.ui", name = "ui" }
 androidx-compose-foundation = { group = "androidx.compose.foundation", name = "foundation" }
+androidx-compose-material3 = { group = "androidx.compose.material3", name = "material3" }
 androidx-compose-ui-tooling = { group = "androidx.compose.ui", name = "ui-tooling" }
 androidx-compose-ui-tooling-preview = { group = "androidx.compose.ui", name = "ui-tooling-preview" }
 
-coui-ui = { group = "io.github.suqi8.coui.kmp", name = "coui-ui-android", version.ref = "coui" }
-coui-preference = { group = "io.github.suqi8.coui.kmp", name = "coui-preference-android", version.ref = "coui" }
-coui-icons = { group = "io.github.suqi8.coui.kmp", name = "coui-icons-android", version.ref = "coui" }
-coui-blur = { group = "io.github.suqi8.coui.kmp", name = "coui-blur-android", version.ref = "coui" }
+coui-kit = { group = "io.github.itoseo", name = "coui", version.ref = "couiKit" }
+coui-kit-icons = { group = "io.github.itoseo", name = "coui-icons", version.ref = "couiKit" }
 
 coil-compose = { group = "io.coil-kt.coil3", name = "coil-compose", version.ref = "coil" }
 coil-network-okhttp = { group = "io.coil-kt.coil3", name = "coil-network-okhttp", version.ref = "coil" }

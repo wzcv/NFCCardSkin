@@ -23,14 +23,6 @@ import com.wu.nfccardskin.core.Repository
 import com.wu.nfccardskin.core.SkinTarget
 import com.wu.nfccardskin.core.UiState
 import com.wu.nfccardskin.core.UrlKey
-import io.github.suqi8.coui.kmp.basic.BasicComponent
-import io.github.suqi8.coui.kmp.basic.BasicComponentDefaults
-import io.github.suqi8.coui.kmp.basic.Card
-import io.github.suqi8.coui.kmp.basic.CardListGroup
-import io.github.suqi8.coui.kmp.basic.Text
-import io.github.suqi8.coui.kmp.preference.ArrowPreference
-import io.github.suqi8.coui.kmp.preference.PreferenceCategory
-import io.github.suqi8.coui.kmp.theme.COUITheme
 
 @Composable
 fun CardEditPage(

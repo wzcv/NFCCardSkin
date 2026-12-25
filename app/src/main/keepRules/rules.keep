@@ -10,3 +10,7 @@
 -keep class com.wu.nfccardskin.core.SkinProvider { *; }
 -keep class io.github.libxposed.** { *; }
 -dontwarn io.github.libxposed.**
+
+# Kotlin facade hierarchies contain package-private classes. Keep their packages
+# together so scoped R8 optimization cannot create inaccessible superclasses.
+-keeppackagenames kotlin.**

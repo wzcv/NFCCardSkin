@@ -39,15 +39,6 @@ import com.wu.nfccardskin.core.CustomHook
 import com.wu.nfccardskin.core.Repository
 import com.wu.nfccardskin.core.UiState
 import com.wu.nfccardskin.core.WalletOps
-import io.github.suqi8.coui.kmp.basic.BasicComponent
-import io.github.suqi8.coui.kmp.basic.BasicComponentDefaults
-import io.github.suqi8.coui.kmp.basic.Card
-import io.github.suqi8.coui.kmp.basic.CardListGroup
-import io.github.suqi8.coui.kmp.basic.Text
-import io.github.suqi8.coui.kmp.preference.ArrowPreference
-import io.github.suqi8.coui.kmp.preference.PreferenceCategory
-import io.github.suqi8.coui.kmp.preference.SwitchPreference
-import io.github.suqi8.coui.kmp.theme.COUITheme
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -169,7 +160,7 @@ fun AboutPage(
 }
 
 private val REFERENCES = listOf(
-    "COUI" to "https://github.com/suqi8/coui",
+    "COUI-Kit" to "https://github.com/ItosEO/COUI-Kit",
     "DIY NFC卡面图片" to "https://github.com/Xposed-Modules-Repo/com.zhizi42.diymiuicard",
     "cardface-miuix" to "https://github.com/MiamBao/cardface-miuix",
     "libxposed" to "https://github.com/libxposed/api",

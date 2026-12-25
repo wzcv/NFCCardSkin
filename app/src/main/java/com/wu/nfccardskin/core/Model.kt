@@ -29,6 +29,9 @@ data class HookStatus(
     val at: Long,
 )
 
+const val DEFAULT_BOTTOM_BAR_SIZE = 100
+val BOTTOM_BAR_SIZES = 85..115 step 5
+
 @Immutable
 data class AppSettings(
     val enabled: Boolean = true,
@@ -46,6 +49,9 @@ data class AppSettings(
     val firstRun: Boolean = true,
     /** Load online library thumbnails through the wsrv.nl image proxy (small WebP). */
     val catalogProxy: Boolean = true,
+    /** CatalogLine preference index: 0 = mainland mirror, 1 = main site. */
+    val catalogLine: Int = 0,
+    val bottomBarSize: Int = DEFAULT_BOTTOM_BAR_SIZE,
 )
 
 @Immutable
@@ -118,5 +124,39 @@ data class UiState(
     fun usages(imageName: String): Int {
         val encoded = SkinTarget.Image(imageName).encode()
         return mappings.values.count { it == encoded }
+    }
+
+    /** Earlier versions could record both states as generic images. Keep distinct user edits intact. */
+    internal fun mergeSmartCovers(): UiState {
+        val needsMerge = cards.any { card ->
+            val url = UrlKey.smartCardUrl(card.url) ?: return@any false
+            card.url != url || card.source != "smart" || card.title != "智选卡"
+        }
+        if (!needsMerge) return this
+        val groups = cards.groupBy { UrlKey.smartCardUrl(it.url) }
+        val merged = groups[null].orEmpty().toMutableList()
+        val targets = mappings.toMutableMap()
+        val names = aliases.toMutableMap()
+        val hiddenUrls = hidden.toMutableSet()
+        for ((url, entries) in groups) {
+            if (url == null) continue
+            val keys = entries.mapTo(mutableSetOf()) { it.url } + url
+            val replacements = keys.mapNotNull(mappings::get).distinct()
+            val labels = keys.mapNotNull(aliases::get).distinct()
+            if (replacements.size > 1 || labels.size > 1) {
+                merged.addAll(entries)
+                continue
+            }
+            merged += SeenCard(url, "智选卡", "smart", entries.minOf { it.firstSeen }, entries.maxOf { it.lastSeen })
+            for (key in keys) {
+                targets.remove(key)
+                names.remove(key)
+                hiddenUrls.remove(key)
+            }
+            replacements.singleOrNull()?.let { targets[url] = it }
+            labels.singleOrNull()?.let { names[url] = it }
+            if (entries.all { it.url in hidden }) hiddenUrls.add(url)
+        }
+        return copy(cards = merged, mappings = targets, aliases = names, hidden = hiddenUrls)
     }
 }

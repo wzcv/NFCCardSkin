@@ -4,6 +4,7 @@ import android.content.Context
 import android.content.SharedPreferences
 import android.graphics.Bitmap
 import com.wu.nfccardskin.core.catalog.CatalogItem
+import com.wu.nfccardskin.core.catalog.CatalogLine
 import com.wu.nfccardskin.core.catalog.OnlineCatalog
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -32,20 +33,24 @@ class Repository private constructor(private val context: Context) {
     // ------------------------------------------------------------------ hook reports
 
     fun onReport(url: String, title: String?, source: String) {
-        if (!UrlKey.isCardCandidate(url)) return
+        if (!UrlKey.isCardReport(url, source)) return
+        val smart = UrlKey.smartCardUrl(url)
+        val key = smart ?: url
+        val cardTitle = if (smart != null) "智选卡" else title
+        val cardSource = if (smart != null) "smart" else source
         synchronized(lock) {
             val now = System.currentTimeMillis()
             val cards = _state.value.cards.toMutableList()
-            val i = cards.indexOfFirst { it.url == url }
+            val i = cards.indexOfFirst { it.url == key }
             if (i >= 0) {
                 val old = cards[i]
-                // A card-face view beats a generic image report for the source / title.
-                val betterSource = if (old.source == SOURCE_IMAGE && source != SOURCE_IMAGE) source else old.source
-                val newTitle = title ?: old.title
+                // A generic card view may report the bank name again without its Pay badge.
+                val betterSource = if (old.source == SOURCE_IMAGE || cardSource == "bank") cardSource else old.source
+                val newTitle = if (old.source == "bank" && cardSource != "bank") old.title else cardTitle ?: old.title
                 if (old.title == newTitle && old.source == betterSource && now - old.lastSeen < 60_000L) return
                 cards[i] = old.copy(title = newTitle, source = betterSource, lastSeen = now)
             } else {
-                cards += SeenCard(url, title, source, now, now)
+                cards += SeenCard(key, cardTitle, cardSource, now, now)
             }
             commit(publish = false) { it.copy(cards = cards) }
         }
@@ -83,9 +88,13 @@ class Repository private constructor(private val context: Context) {
      * Stores an online library image in the gallery (centre crop, the user's rounded-corner
      * setting) and maps it to [url] when given. Returns the gallery file name.
      */
-    suspend fun saveOnline(item: CatalogItem, url: String?): String {
+    suspend fun saveOnline(
+        item: CatalogItem,
+        url: String?,
+        line: CatalogLine = CatalogLine.MAINLAND_MIRROR,
+    ): String {
         val round = _state.value.settings.roundCorners
-        val name = catalog.saveToGallery(item) { ImageStore.finish(it, null, round) }
+        val name = catalog.saveToGallery(item, { ImageStore.finish(it, null, round) }, line)
         synchronized(lock) {
             commit(publish = url != null) { s ->
                 val m = s.mappings.toMutableMap()
@@ -137,6 +146,12 @@ class Repository private constructor(private val context: Context) {
 
     fun updateSettings(transform: (AppSettings) -> AppSettings) = synchronized(lock) {
         commit { s -> s.copy(settings = transform(s.settings)) }
+    }
+
+    fun setBottomBarSize(percent: Int) = synchronized(lock) {
+        if (percent in BOTTOM_BAR_SIZES && percent != _state.value.settings.bottomBarSize) {
+            commit(publish = false) { s -> s.copy(settings = s.settings.copy(bottomBarSize = percent)) }
+        }
     }
 
     /** Re-reads everything from disk (pull to refresh): picks up reports written by other processes. */
@@ -217,9 +232,11 @@ class Repository private constructor(private val context: Context) {
             putBoolean("hook_to_arg", h.replaceUrlToArg)
             putInt("theme_mode", st.themeMode)
             putBoolean("blur", st.blur)
+            putInt("bottom_bar_size", st.bottomBarSize)
             putBoolean("round_corners", st.roundCorners)
             putBoolean("first_run", st.firstRun)
             putBoolean("catalog_proxy", st.catalogProxy)
+            putInt("catalog_line", st.catalogLine)
             s.hookStatus?.let {
                 putString(KEY_HOOK,
                     JSONObject().put("ver", it.walletVersion).put("proc", it.process)
@@ -275,12 +292,15 @@ class Repository private constructor(private val context: Context) {
                 ),
                 themeMode = prefs.getInt("theme_mode", 0),
                 blur = prefs.getBoolean("blur", true),
+                bottomBarSize = prefs.getInt("bottom_bar_size", DEFAULT_BOTTOM_BAR_SIZE)
+                    .takeIf { it in BOTTOM_BAR_SIZES } ?: DEFAULT_BOTTOM_BAR_SIZE,
                 roundCorners = prefs.getBoolean("round_corners", false),
                 firstRun = prefs.getBoolean("first_run", true),
                 catalogProxy = prefs.getBoolean("catalog_proxy", true),
+                catalogLine = prefs.getInt("catalog_line", 0),
             ),
             hookStatus = hook,
-        )
+        ).mergeSmartCovers()
     }
 
     companion object {

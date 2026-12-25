@@ -119,6 +119,20 @@ data class SkinConfig(
 
 /** URL helpers shared by app and hook. */
 object UrlKey {
+    private const val SMART_FACE = "/images/nfc/smart_composite_card2.webp"
+    private const val INACTIVE_SMART_FACE = "/images/nfc/smart_composite_unactive_card2.webp"
+
+    /** Wallet 5.52 uses two static backgrounds for the same smart card, plus a separate animation. */
+    fun smartCardUrl(url: String): String? {
+        if (!url.contains("/images/nfc/smart_composite_") || !isHttp(url)) return null
+        val path = url.substringBefore('#').substringBefore('?')
+        return when {
+            path.endsWith(SMART_FACE) -> path
+            path.endsWith(INACTIVE_SMART_FACE) -> path.removeSuffix(INACTIVE_SMART_FACE) + SMART_FACE
+            else -> null
+        }
+    }
+
     private val SIZE_SEGMENT = Regex("/w\\d+h\\d+(?=[/?#]|$)")
     private val SIZE_SUFFIX = Regex("[_@-]\\d{2,4}x\\d{2,4}(?=\\.(png|jpe?g|webp)$)", RegexOption.IGNORE_CASE)
 
@@ -127,7 +141,7 @@ object UrlKey {
      * parameters) between wallet sessions. Matching on scheme+host+path keeps a mapping alive.
      */
     fun normalize(url: String): String {
-        var s = url.substringBefore('#').substringBefore('?')
+        var s = smartCardUrl(url) ?: url.substringBefore('#').substringBefore('?')
         s = s.replaceFirst("http://", "https://")
         s = SIZE_SEGMENT.replace(s, "")
         s = SIZE_SUFFIX.replace(s, "")
@@ -140,6 +154,9 @@ object UrlKey {
 
     fun isHttp(url: String): Boolean = url.startsWith("http://") || url.startsWith("https://")
 
-    /** Only real network images are worth listing as wallet card faces. */
+    /** Only network images can be discovered by the generic image hooks. */
     fun isCardCandidate(url: String): Boolean = isHttp(url) && !isOwnUrl(url)
+
+    fun isCardReport(url: String, source: String): Boolean =
+        isCardCandidate(url) || (source == "bank" && url == Constants.DEFAULT_BANK_FACE)
 }

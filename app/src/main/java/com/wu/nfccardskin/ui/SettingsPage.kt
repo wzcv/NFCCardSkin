@@ -1,5 +1,7 @@
 package com.wu.nfccardskin.ui
 
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.items
@@ -12,30 +14,32 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
+import com.itos.coui.layout.CouiPageDefaults
+import com.itos.coui.slider.Slider
+import com.itos.coui.text.CouiTextKind
+import com.itos.coui.text.Text as CouiText
 import com.wu.nfccardskin.R
+import com.wu.nfccardskin.core.BOTTOM_BAR_SIZES
 import com.wu.nfccardskin.core.Repository
 import com.wu.nfccardskin.core.UiState
 import com.wu.nfccardskin.core.WalletOps
-import io.github.suqi8.coui.kmp.basic.BasicComponent
-import io.github.suqi8.coui.kmp.basic.BasicComponentDefaults
-import io.github.suqi8.coui.kmp.basic.Card
-import io.github.suqi8.coui.kmp.basic.CardListGroup
-import io.github.suqi8.coui.kmp.basic.Text
-import io.github.suqi8.coui.kmp.preference.ArrowPreference
-import io.github.suqi8.coui.kmp.preference.OverlayDropdownPreference
-import io.github.suqi8.coui.kmp.preference.PreferenceCategory
-import io.github.suqi8.coui.kmp.preference.SwitchPreference
-import io.github.suqi8.coui.kmp.theme.COUITheme
+import com.wu.nfccardskin.core.catalog.CatalogLine
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlin.math.roundToInt
 
 @Composable
 fun SettingsPage(
     state: UiState,
     repo: Repository,
     nav: Navigator,
+    bottomBarSize: Int,
+    onBottomBarSizeChange: (Int) -> Unit,
+    onBottomBarSizeChangeFinished: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val context = LocalContext.current
@@ -114,6 +118,19 @@ fun SettingsPage(
                         )
                     }
                     item {
+                        OverlayDropdownPreference(
+                            items = listOf(
+                                stringResource(R.string.settings_catalog_line_mirror),
+                                stringResource(R.string.settings_catalog_line_main),
+                            ),
+                            selectedIndex = CatalogLine.fromPreferenceIndex(settings.catalogLine).preferenceIndex,
+                            title = stringResource(R.string.settings_catalog_line),
+                            onSelectedIndexChange = { index ->
+                                repo.updateSettings { it.copy(catalogLine = index) }
+                            },
+                        )
+                    }
+                    item {
                         SwitchPreference(
                             checked = settings.catalogProxy,
                             onCheckedChange = { on -> repo.updateSettings { it.copy(catalogProxy = on) } },
@@ -154,6 +171,30 @@ fun SettingsPage(
                             onCheckedChange = { on -> repo.updateSettings { it.copy(blur = on) } },
                             title = stringResource(R.string.settings_blur),
                         )
+                    }
+                    item {
+                        val title = stringResource(R.string.settings_bottom_bar_size)
+                        Column {
+                            BasicComponent(title = title, endActions = {
+                                CouiText(
+                                    text = stringResource(R.string.settings_bottom_bar_percent, bottomBarSize),
+                                    kind = CouiTextKind.ItemValue,
+                                    color = COUITheme.colorScheme.labelSecondary,
+                                )
+                            })
+                            Slider(
+                                modifier = Modifier.fillMaxWidth()
+                                    .padding(horizontal = CouiPageDefaults.rowPadding)
+                                    .padding(bottom = 8.dp)
+                                    .semantics { contentDescription = title },
+                                value = bottomBarSize.toFloat(),
+                                onValueChange = { onBottomBarSizeChange(it.roundToInt()) },
+                                valueRange = BOTTOM_BAR_SIZES.first.toFloat()..BOTTOM_BAR_SIZES.last.toFloat(),
+                                steps = BOTTOM_BAR_SIZES.count() - 2,
+                                showTickMarks = true,
+                                onValueChangeFinished = onBottomBarSizeChangeFinished,
+                            )
+                        }
                     }
                     item {
                         SwitchPreference(

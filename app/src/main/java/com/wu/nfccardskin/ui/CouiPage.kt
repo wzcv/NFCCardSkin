@@ -1,112 +1,68 @@
-/*
- * Copyright 2025, compose-coui-ui contributors
- * SPDX-License-Identifier: Apache-2.0
- *
- * Taken from the COUI coui-app skill (references/scaffold.md, https://github.com/suqi8/coui),
- * licensed under the Apache License, Version 2.0 (see NOTICE). Modified for NFCCardSkin:
- * package name, LocalHostBottomPadding and pull-to-refresh support in CouiPage. The modifications
- * are distributed as part of NFCCardSkin under GPL-3.0.
- */
-@file:OptIn(ExperimentalScrollBarApi::class)
-
 package com.wu.nfccardskin.ui
 
+import androidx.compose.foundation.gestures.ScrollableState
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.BoxScope
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.background
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.Stable
-import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalWindowInfo
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.max
-import androidx.compose.ui.unit.sp
-import io.github.suqi8.coui.kmp.basic.COUIScrollBehavior
-import io.github.suqi8.coui.kmp.basic.FabPosition
-import io.github.suqi8.coui.kmp.basic.Icon
-import io.github.suqi8.coui.kmp.basic.IconButton
-import io.github.suqi8.coui.kmp.basic.PullToRefresh
-import io.github.suqi8.coui.kmp.basic.rememberPullToRefreshState
-import io.github.suqi8.coui.kmp.basic.Scaffold
-import io.github.suqi8.coui.kmp.basic.ScrollBehavior
-import io.github.suqi8.coui.kmp.basic.SmallTopAppBar
-import io.github.suqi8.coui.kmp.basic.SnackbarHost
-import io.github.suqi8.coui.kmp.basic.SnackbarHostState
-import io.github.suqi8.coui.kmp.basic.ToolbarPosition
-import io.github.suqi8.coui.kmp.basic.TopAppBar
-import io.github.suqi8.coui.kmp.basic.TopAppBarDefaults
-import io.github.suqi8.coui.kmp.basic.TopAppBarSearchState
-import io.github.suqi8.coui.kmp.basic.VerticalScrollBar
-import io.github.suqi8.coui.kmp.basic.glowScrollOffsetPx
-import io.github.suqi8.coui.kmp.basic.rememberScrollBarAdapter
-import io.github.suqi8.coui.kmp.blur.LayerBackdrop
-import io.github.suqi8.coui.kmp.blur.TopAppBarGlow
-import io.github.suqi8.coui.kmp.blur.layerBackdrop
-import io.github.suqi8.coui.kmp.effect.LocalMaterialBackdrop
-import io.github.suqi8.coui.kmp.effect.LocalPopupMaterialBlur
-import io.github.suqi8.coui.kmp.icon.COUIIcons
-import io.github.suqi8.coui.kmp.icon.extended.Back
-import io.github.suqi8.coui.kmp.interfaces.ExperimentalScrollBarApi
-import io.github.suqi8.coui.kmp.theme.COUITheme
-import io.github.suqi8.coui.kmp.utils.overScrollVertical
-import io.github.suqi8.coui.kmp.utils.rememberCOUIFlingBehavior
-import io.github.suqi8.coui.kmp.utils.scrollEndHaptic
+import com.itos.coui.backdrop.ProvideCouiBackdrop
+import com.itos.coui.backdrop.couiBackdrop
+import com.itos.coui.backdrop.rememberCouiBackdrop
+import com.itos.coui.layout.Scaffold as CouiScaffold
+import com.itos.coui.scroll.rememberCouiOverscrollEffect
+import com.itos.coui.search.CouiSearchBarState
+import com.itos.coui.theme.LocalCouiTextStyle
+import com.itos.coui.topappbar.CollapsingTopAppBar
+import com.itos.coui.topappbar.CouiTopAppBarDefaults
+import com.itos.coui.topappbar.CouiTopAppBarScrollBehavior
+import com.itos.coui.topappbar.LargeTopAppBar
+import com.itos.coui.topappbar.TopAppBar
+import com.wu.nfccardskin.R
 
-/**
- * Height of a host bar drawn over the page (the main shell's floating navigation bar). Page lists
- * add it to their bottom padding so the last rows can scroll above the bar.
- */
+/** Space reserved for an app-level navigation bar drawn over a page. */
 val LocalHostBottomPadding = staticCompositionLocalOf { 0.dp }
 
-/** The top bar layouts a [CouiPageScaffold] can use. */
-enum class CouiTopBarStyle {
-    /** A collapsing large title; with `wide = true` the pinned small bar of wide windows. */
-    Large,
+enum class CouiTopBarStyle { Large, Small, SettingsHome }
 
-    /** Always the pinned small bar. */
-    Small,
-
-    /** The ColorOS Settings home bar: 116dp tall, 40sp title, 24dp / 18dp margins. */
-    SettingsHome,
-}
-
-/** What page content needs to lay out under the page chrome. */
 @Stable
 class CouiPageContentScope(
     val contentPadding: PaddingValues,
-    val scrollBehavior: ScrollBehavior,
-    val backdrop: LayerBackdrop?,
+    val scrollBehavior: CouiTopAppBarScrollBehavior,
 )
 
-/** The scroll modifiers every page list uses: scroll-end haptic, COUI over-scroll, top bar nested scroll. */
-fun Modifier.couiPageScroll(scope: CouiPageContentScope): Modifier = this
-    .scrollEndHaptic()
-    .overScrollVertical()
-    .nestedScroll(scope.scrollBehavior.nestedScrollConnection)
-    .fillMaxHeight()
+fun Modifier.couiPageScroll(scope: CouiPageContentScope): Modifier =
+    nestedScroll(scope.scrollBehavior.nestedScrollConnection).fillMaxHeight()
 
-/** Whether the window is wide enough for the pinned small top bar: 840dp, or 600dp in landscape. */
 @Composable
 fun isWideWindow(): Boolean {
     val size = LocalWindowInfo.current.containerSize
@@ -117,10 +73,6 @@ fun isWideWindow(): Boolean {
     }
 }
 
-/**
- * A COUI page: top bar with the COUI 17 glow, the page recorded into [LocalPageBackdrop] (so
- * overlays blur it), and bar / FAB / toolbar slots that get the page as their material backdrop.
- */
 @Composable
 fun CouiPageScaffold(
     title: String,
@@ -131,105 +83,67 @@ fun CouiPageScaffold(
     wide: Boolean = false,
     actions: @Composable RowScope.() -> Unit = {},
     topBarBottomContent: @Composable () -> Unit = {},
-    topBarContainer: @Composable (topBar: @Composable () -> Unit) -> Unit = { topBar -> topBar() },
-    topBarSearchState: TopAppBarSearchState? = null,
-    snackbarHostState: SnackbarHostState? = null,
-    bottomBar: @Composable () -> Unit = {},
-    floatingActionButton: @Composable () -> Unit = {},
-    floatingActionButtonPosition: FabPosition = FabPosition.End,
-    floatingToolbar: @Composable () -> Unit = {},
-    floatingToolbarPosition: ToolbarPosition = ToolbarPosition.BottomCenter,
+    scrollState: ScrollableState? = null,
+    searchState: CouiSearchBarState? = null,
+    searchBar: @Composable (shadowProgress: Float) -> Unit = {},
     content: @Composable (CouiPageContentScope) -> Unit,
 ) {
-    val backdrop = rememberPageBackdrop()
-    val scrollBehavior = COUIScrollBehavior()
-    val materialBackdrop = rememberMaterialBackdropProvider(backdrop)
-    val popupBlur = rememberPopupMaterialBlur(backdrop)
-    Scaffold(
+    val scrollBehavior = if (scrollState == null) {
+        CouiTopAppBarDefaults.exitUntilCollapsedScrollBehavior()
+    } else {
+        CouiTopAppBarDefaults.exitUntilCollapsedScrollBehavior(scrollState)
+    }
+    val background = COUITheme.colorScheme.backgroundWithCard
+    CouiScaffold(
         modifier = modifier,
+        containerColor = background,
         topBar = {
-            // topBarContainer can wrap the bar, e.g. to anchor something to it.
-            topBarContainer {
-                CouiPageTopBar(
-                    title = title,
-                    scrollBehavior = scrollBehavior,
-                    backdrop = backdrop,
-                    subtitle = subtitle,
-                    onBack = onBack,
-                    style = topBarStyle,
-                    wide = wide,
-                    actions = actions,
-                    searchState = topBarSearchState,
-                    bottomContent = topBarBottomContent,
-                )
-            }
+            CouiPageTopBar(
+                title = title,
+                scrollBehavior = scrollBehavior,
+                subtitle = subtitle,
+                onBack = onBack,
+                style = topBarStyle,
+                wide = wide,
+                actions = actions,
+                searchState = searchState,
+                searchBar = searchBar,
+                bottomContent = topBarBottomContent,
+            )
         },
-        // The slots sit outside the page recording, so their material can blur the page.
-        bottomBar = {
-            CompositionLocalProvider(
-                LocalPageBackdrop provides backdrop,
-                LocalMaterialBackdrop provides materialBackdrop,
-            ) { bottomBar() }
-        },
-        floatingActionButton = {
-            CompositionLocalProvider(
-                LocalPageBackdrop provides backdrop,
-                LocalMaterialBackdrop provides materialBackdrop,
-            ) { floatingActionButton() }
-        },
-        floatingActionButtonPosition = floatingActionButtonPosition,
-        floatingToolbar = {
-            CompositionLocalProvider(
-                LocalPageBackdrop provides backdrop,
-                LocalMaterialBackdrop provides materialBackdrop,
-            ) { floatingToolbar() }
-        },
-        floatingToolbarPosition = floatingToolbarPosition,
-        snackbarHost = { if (snackbarHostState != null) SnackbarHost(state = snackbarHostState) },
-    ) { innerPadding ->
-        val navBottom = max(
+    ) { scaffoldPadding ->
+        val navBottom = maxOf(
             WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding(),
             LocalHostBottomPadding.current,
         )
-        // Read the scaffold padding while the list lays out, not here: reading it during
-        // composition makes the list trail the collapsing top bar by one frame.
-        val padding = remember(innerPadding, navBottom) { PageContentPadding(innerPadding, navBottom) }
-        val scope = remember(padding, scrollBehavior, backdrop) {
-            CouiPageContentScope(padding, scrollBehavior, backdrop)
+        val density = LocalDensity.current
+        val pagePadding = remember(scaffoldPadding, navBottom, scrollBehavior, density) {
+            scrollBehavior.state.contentPadding(
+                PageContentPadding(scaffoldPadding, navBottom),
+                density,
+            )
         }
-        Box(Modifier.fillMaxSize().then(if (backdrop != null) Modifier.layerBackdrop(backdrop) else Modifier)) {
-            CompositionLocalProvider(
-                LocalPageBackdrop provides backdrop,
-                LocalPopupMaterialBlur provides popupBlur,
-            ) {
-                content(scope)
-            }
-        }
+        content(CouiPageContentScope(pagePadding, scrollBehavior))
     }
 }
 
-/** The page content padding: the scaffold padding plus a 12dp top gap, read lazily. */
 @Stable
 private class PageContentPadding(
-    private val innerPadding: PaddingValues,
+    private val scaffoldPadding: PaddingValues,
     private val navBottom: Dp,
 ) : PaddingValues {
-    override fun calculateLeftPadding(layoutDirection: LayoutDirection): Dp = innerPadding.calculateLeftPadding(layoutDirection)
+    override fun calculateLeftPadding(layoutDirection: LayoutDirection): Dp =
+        scaffoldPadding.calculateLeftPadding(layoutDirection)
 
-    override fun calculateTopPadding(): Dp = innerPadding.calculateTopPadding() + 12.dp
+    override fun calculateTopPadding(): Dp = scaffoldPadding.calculateTopPadding() + 12.dp
 
-    override fun calculateRightPadding(layoutDirection: LayoutDirection): Dp = innerPadding.calculateRightPadding(layoutDirection)
+    override fun calculateRightPadding(layoutDirection: LayoutDirection): Dp =
+        scaffoldPadding.calculateRightPadding(layoutDirection)
 
-    override fun calculateBottomPadding(): Dp = max(innerPadding.calculateBottomPadding(), navBottom)
+    override fun calculateBottomPadding(): Dp =
+        maxOf(scaffoldPadding.calculateBottomPadding(), navBottom)
 }
 
-/**
- * A [CouiPageScaffold] whose content is a lazy list with the page scroll behaviour and a scroll bar.
- *
- * @param wide Use the pinned small bar of wide windows, e.g. `wide = isWideWindow()`.
- * @param overlays Dialogs and bottom sheets of the page. They live here, beside the list, so they
- *   keep the page backdrop and are not disposed when a lazy item scrolls out of view.
- */
 @Composable
 fun CouiPage(
     title: String,
@@ -240,7 +154,6 @@ fun CouiPage(
     wide: Boolean = false,
     actions: @Composable RowScope.() -> Unit = {},
     topBarBottomContent: @Composable () -> Unit = {},
-    snackbarHostState: SnackbarHostState? = null,
     listState: LazyListState = rememberLazyListState(),
     refreshing: Boolean = false,
     onRefresh: (() -> Unit)? = null,
@@ -257,16 +170,15 @@ fun CouiPage(
         wide = wide,
         actions = actions,
         topBarBottomContent = topBarBottomContent,
-        snackbarHostState = snackbarHostState,
-    ) { scope ->
+        scrollState = listState,
+    ) { page ->
         Box(Modifier.fillMaxSize()) {
             val list: @Composable () -> Unit = {
                 LazyColumn(
                     state = listState,
-                    modifier = Modifier.couiPageScroll(scope),
-                    contentPadding = scope.contentPadding,
-                    // COUI lists fling through SpringOverScroller, longer than Compose's default spline.
-                    flingBehavior = rememberCOUIFlingBehavior(),
+                    overscrollEffect = rememberCouiOverscrollEffect(),
+                    modifier = Modifier.couiPageScroll(page),
+                    contentPadding = page.contentPadding,
                 ) {
                     content()
                     item(key = "coui_page_tail") { Spacer(Modifier.height(32.dp)) }
@@ -276,97 +188,108 @@ fun CouiPage(
                 PullToRefresh(
                     isRefreshing = refreshing,
                     onRefresh = onRefresh,
-                    pullToRefreshState = rememberPullToRefreshState(),
-                    contentPadding = scope.contentPadding,
-                    topAppBarScrollBehavior = scope.scrollBehavior,
-                    refreshTexts = refreshTexts.ifEmpty { io.github.suqi8.coui.kmp.basic.PullToRefreshDefaults.refreshTexts },
+                    contentPadding = page.contentPadding,
+                    topAppBarScrollBehavior = page.scrollBehavior,
+                    refreshTexts = refreshTexts,
                     content = list,
                 )
             } else {
                 list()
             }
-            VerticalScrollBar(
-                adapter = rememberScrollBarAdapter(listState),
-                modifier = Modifier.align(Alignment.CenterEnd).fillMaxHeight(),
-                trackPadding = scope.contentPadding,
-            )
             overlays()
         }
     }
 }
 
-/** The page top bar, with the COUI 17 condensed-light glow when the page is recorded into [backdrop]. */
 @Composable
 fun CouiPageTopBar(
     title: String,
-    scrollBehavior: ScrollBehavior,
-    backdrop: LayerBackdrop?,
+    scrollBehavior: CouiTopAppBarScrollBehavior,
     modifier: Modifier = Modifier,
     subtitle: String = "",
     onBack: (() -> Unit)? = null,
     style: CouiTopBarStyle = CouiTopBarStyle.Large,
     wide: Boolean = false,
     actions: @Composable RowScope.() -> Unit = {},
-    searchState: TopAppBarSearchState? = null,
+    searchState: CouiSearchBarState? = null,
+    searchBar: @Composable (shadowProgress: Float) -> Unit = {},
     bottomContent: @Composable () -> Unit = {},
 ) {
-    val colors = COUITheme.colorScheme
-    // A transparent bar with a glow suppresses the divider like COUI 17; a null glow keeps a solid bar.
-    val barColor = if (backdrop != null) Color.Transparent else colors.backgroundWithCard
-    val glow: (@Composable BoxScope.() -> Unit)? = if (backdrop != null) {
-        {
-            TopAppBarGlow(
-                backdrop = backdrop,
-                scrollOffsetPx = scrollBehavior.glowScrollOffsetPx(),
-                isDark = colors.isDark,
-                baseColor = colors.backgroundWithCard,
-                enabled = true,
-            )
-        }
-    } else {
-        null
-    }
-    val navigationIcon: @Composable () -> Unit = {
+    val isCompact = style == CouiTopBarStyle.Small || (wide && style == CouiTopBarStyle.Large)
+    val blurEnabled = LocalCouiBlurEnabled.current
+    val background = COUITheme.colorScheme.backgroundWithCard
+    val navigation: @Composable () -> Unit = {
         if (onBack != null) {
             IconButton(onClick = onBack) {
-                Icon(
-                    imageVector = COUIIcons.Back,
-                    contentDescription = null,
-                    tint = colors.labelPrimary,
+                Icon(COUIIcons.Back, contentDescription = stringResource(R.string.common_back), modifier = Modifier.size(24.dp))
+            }
+        }
+    }
+    val topBarContent: @Composable () -> Unit = {
+        when {
+            searchState != null -> {
+                val header = scrollBehavior.state
+                CollapsingTopAppBar(
+                    title = title,
+                    state = header,
+                    searchState = searchState,
+                    useCouiBlur = blurEnabled,
+                ) {
+                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                        if (onBack != null && !searchState.active) {
+                            Box(Modifier.padding(start = 12.dp)) { navigation() }
+                        }
+                        Box(Modifier.weight(1f)) { searchBar(header.collapsedFraction) }
+                    }
+                }
+            }
+            isCompact -> {
+                TopAppBar(
+                    title = { Text(title, style = LocalCouiTextStyle.current, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                    navigationIcon = navigation,
+                    actions = actions,
+                    dark = COUITheme.isDark,
+                    useCouiBlur = blurEnabled,
+                )
+            }
+            else -> {
+                val home = style == CouiTopBarStyle.SettingsHome
+                LargeTopAppBar(
+                    title = {
+                        Column {
+                            Text(
+                                title,
+                                style = LocalCouiTextStyle.current,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                            if (subtitle.isNotEmpty()) {
+                                Text(subtitle, style = COUITheme.textStyles.bodyS, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            }
+                        }
+                    },
+                    navigationIcon = navigation,
+                    actions = actions,
+                    scrollBehavior = scrollBehavior,
+                    dark = COUITheme.isDark,
+                    expandedHeight = if (home) 132.dp else CouiTopAppBarDefaults.expandedHeight,
+                    collapsedHeight = CouiTopAppBarDefaults.collapsedHeight,
+                    useCouiBlur = blurEnabled,
                 )
             }
         }
     }
-    if (style == CouiTopBarStyle.Small || (wide && style == CouiTopBarStyle.Large)) {
-        SmallTopAppBar(
-            title = title,
-            modifier = modifier,
-            subtitle = subtitle,
-            color = barColor,
-            scrollBehavior = scrollBehavior,
-            glow = glow,
-            navigationIcon = navigationIcon,
-            actions = actions,
-            bottomContent = bottomContent,
-        )
-    } else {
-        // The settings home bar keeps the default title morph, so the small title stays pinned.
-        val home = style == CouiTopBarStyle.SettingsHome
-        TopAppBar(
-            title = title,
-            modifier = modifier,
-            subtitle = subtitle,
-            color = barColor,
-            scrollBehavior = scrollBehavior,
-            expandedHeight = if (home) 116.dp else TopAppBarDefaults.ExpandedHeight,
-            largeTitleFontSize = if (home) 40.sp else TopAppBarDefaults.largeTitleFontSize(),
-            titlePadding = if (home) 24.dp else Dp.Unspecified,
-            largeTitleBottomMargin = if (home) 18.dp else Dp.Unspecified,
-            glow = glow,
-            navigationIcon = navigationIcon,
-            actions = actions,
-            searchState = searchState,
-            bottomContent = bottomContent,
-        )
+    Column(modifier) {
+        if (blurEnabled) {
+            topBarContent()
+        } else {
+            // Sample a solid sibling when the user disables background blur.
+            val backdrop = rememberCouiBackdrop()
+            Box {
+                Box(Modifier.matchParentSize().couiBackdrop(backdrop).background(background))
+                ProvideCouiBackdrop(backdrop, content = topBarContent)
+            }
+        }
+        bottomContent()
     }
 }

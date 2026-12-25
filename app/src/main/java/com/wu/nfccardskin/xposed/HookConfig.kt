@@ -42,7 +42,7 @@ class HookConfig(private val module: XposedModule) {
     private val io = ThreadPoolExecutor(1, 1, 10L, TimeUnit.SECONDS, LinkedBlockingQueue()) { r ->
         Thread(r, "NfcCardSkin-io").apply { isDaemon = true }
     }.apply { allowCoreThreadTimeOut(true) }
-    private val reported = HashMap<String, String>()
+    private val reported = HashMap<String, WalletCardFaces.Face>()
 
     private val listener = SharedPreferences.OnSharedPreferenceChangeListener { prefs, _ -> readRemote(prefs) }
 
@@ -142,24 +142,32 @@ class HookConfig(private val module: XposedModule) {
         }
     }
 
-    /** Tell the module app about a card face URL (once per URL / title per process). */
     fun report(url: String, title: String?, source: String) {
+        report(WalletCardFaces.smartCover(url) ?: WalletCardFaces.Face(url, title, source))
+    }
+
+    /** Keep the named card when a lower-level image loader sees the same URL. */
+    internal fun report(face: WalletCardFaces.Face) {
         val ctx = context ?: return
-        val key = title.orEmpty()
         synchronized(reported) {
-            if (reported[url] == key) return
-            reported[url] = key
+            val previous = reported[face.url]
+            if (previous != null) {
+                if (previous == face || face.source == "image") return
+                if (face.title.isNullOrBlank() && previous.title != null) return
+                if (previous.source == "bank" && face.source != "bank") return
+            }
+            reported[face.url] = face
         }
         io.execute {
             try {
                 val extras = Bundle().apply {
-                    putString(Constants.EXTRA_URL, url)
-                    putString(Constants.EXTRA_TITLE, title)
-                    putString(Constants.EXTRA_SOURCE, source)
+                    putString(Constants.EXTRA_URL, face.url)
+                    putString(Constants.EXTRA_TITLE, face.title)
+                    putString(Constants.EXTRA_SOURCE, face.source)
                 }
                 ctx.contentResolver.call(providerUri(), Constants.CALL_REPORT, null, extras)
             } catch (t: Throwable) {
-                synchronized(reported) { reported.remove(url) }
+                synchronized(reported) { reported.remove(face.url, face) }
                 XLog.d("report failed: $t")
             }
         }

@@ -2,6 +2,7 @@ package com.wu.nfccardskin.ui
 
 import android.net.Uri
 import android.text.format.Formatter
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
@@ -9,8 +10,10 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.grid.LazyGridScope
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.grid.rememberLazyGridState
@@ -23,32 +26,26 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.res.stringArrayResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.itos.coui.layout.CouiPageDefaults
+import com.itos.coui.layout.Group
+import com.itos.coui.search.SearchBar
+import com.itos.coui.search.rememberCouiSearchBarState
+import com.itos.coui.segmentbutton.SegmentedControl
 import com.wu.nfccardskin.R
 import com.wu.nfccardskin.core.GalleryImage
 import com.wu.nfccardskin.core.Repository
 import com.wu.nfccardskin.core.SkinTarget
 import com.wu.nfccardskin.core.UiState
 import com.wu.nfccardskin.core.catalog.CatalogItem
-import io.github.suqi8.coui.kmp.basic.BasicComponent
-import io.github.suqi8.coui.kmp.basic.BasicComponentDefaults
-import io.github.suqi8.coui.kmp.basic.Card
-import io.github.suqi8.coui.kmp.basic.CardListGroup
-import io.github.suqi8.coui.kmp.basic.PullToRefresh
-import io.github.suqi8.coui.kmp.basic.TabRowWithContour
-import io.github.suqi8.coui.kmp.basic.Text
-import io.github.suqi8.coui.kmp.basic.TopAppBarSearchBar
-import io.github.suqi8.coui.kmp.basic.rememberPullToRefreshState
-import io.github.suqi8.coui.kmp.basic.rememberTopAppBarSearchState
-import io.github.suqi8.coui.kmp.basic.topAppBarSearchContent
-import io.github.suqi8.coui.kmp.basic.topAppBarSearchResults
-import io.github.suqi8.coui.kmp.preference.ArrowPreference
-import io.github.suqi8.coui.kmp.theme.COUITheme
+import com.wu.nfccardskin.core.catalog.CatalogLine
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
@@ -68,29 +65,43 @@ fun GalleryPage(
     nav: Navigator,
     modifier: Modifier = Modifier,
     initialSection: Int = GALLERY_MINE,
+    active: Boolean = true,
 ) {
     val context = LocalContext.current
     var section by rememberSaveable { mutableIntStateOf(initialSection) }
     val online = section == GALLERY_ONLINE
-    val lib = rememberOnlineLibraryState(repo.catalog, active = online)
+    val lib = rememberOnlineLibraryState(
+        catalog = repo.catalog,
+        line = CatalogLine.fromPreferenceIndex(state.settings.catalogLine),
+        active = online && active,
+    )
     val proxy = state.settings.catalogProxy
 
     // The top-bar search belongs to the online library.
     var searching by rememberSaveable { mutableStateOf(false) }
     var query by rememberSaveable { mutableStateOf("") }
-    val searchState = rememberTopAppBarSearchState(active = searching)
-    LaunchedEffect(online) {
-        if (!online) {
-            searching = false
-            query = ""
-        }
-    }
+    val searchState = rememberCouiSearchBarState(searching)
+    val keyboard = LocalSoftwareKeyboardController.current
     val gridState = rememberLazyGridState()
+    val resultsState = rememberLazyGridState()
+    fun closeSearch() {
+        searching = false
+        query = ""
+    }
+    BackHandler(active && searching) { closeSearch() }
+    LaunchedEffect(online, active) {
+        if (!online || !active) closeSearch()
+    }
+    LaunchedEffect(query) {
+        if (query.isNotBlank()) resultsState.scrollToItem(0)
+    }
 
     var refreshing by remember { mutableStateOf(false) }
-    LaunchedEffect(refreshing) {
+    LaunchedEffect(refreshing, active) {
         if (refreshing) {
-            if (online) lib.load(force = true) else withContext(Dispatchers.IO) { repo.refreshImages() }
+            if (active) {
+                if (online) lib.load(force = true) else withContext(Dispatchers.IO) { repo.refreshImages() }
+            }
             refreshing = false
         }
     }
@@ -108,6 +119,10 @@ fun GalleryPage(
     val group = lib.group
     val shown = remember(all, group) { if (group == null) all else all.filter { it.group == group } }
     val results = remember(all, query) { repo.catalog.search(all, query) }
+    val openOnline: (CatalogItem) -> Unit = {
+        if (searching) keyboard?.hide()
+        onlineSheet = it
+    }
 
     val tapImage: (GalleryImage) -> Unit = { img ->
         if (pickFor != null) {
@@ -124,52 +139,51 @@ fun GalleryPage(
         modifier = modifier,
         onBack = if (pickFor != null) ({ nav.pop() }) else null,
         wide = isWideWindow(),
-        topBarSearchState = if (online) searchState else null,
-        topBarBottomContent = {
-            if (online) {
-                TopAppBarSearchBar(
-                    query = query,
-                    onQueryChange = { query = it },
-                    expanded = searching,
-                    onExpandedChange = {
-                        searching = it
-                        if (!it) query = ""
-                    },
-                    cancelText = stringResource(R.string.common_cancel),
-                    label = stringResource(R.string.online_search_hint),
-                )
-            }
+        scrollState = gridState,
+        searchState = if (online) searchState else null,
+        searchBar = { shadowProgress ->
+            SearchBar(
+                state = searchState,
+                query = query,
+                onQueryChange = { query = it },
+                onExpandedChange = { if (it) searching = true else closeSearch() },
+                placeholder = stringResource(R.string.online_search_hint),
+                cancelText = stringResource(R.string.common_cancel),
+                clearDescription = stringResource(R.string.online_search_clear),
+                shadowProgress = shadowProgress,
+            )
         },
     ) { page ->
-        Box(Modifier.fillMaxSize()) {
-            if (searchState.isContentVisible) {
+        Box(Modifier.fillMaxSize().imePadding()) {
+            if (query.isBlank()) {
                 PullToRefresh(
                     isRefreshing = refreshing,
                     onRefresh = { refreshing = true },
-                    modifier = Modifier.topAppBarSearchContent(searchState),
                     pullToRefreshState = rememberPullToRefreshState(),
                     contentPadding = page.contentPadding,
                     topAppBarScrollBehavior = page.scrollBehavior,
                     refreshTexts = stringArrayResource(R.array.refresh_texts).toList(),
                 ) {
                     CardGrid(
-                        modifier = Modifier.couiPageScroll(page).padding(horizontal = 16.dp),
+                        modifier = Modifier.couiPageScroll(page).padding(horizontal = CouiPageDefaults.horizontalMargin),
                         contentPadding = page.contentPadding,
                         state = gridState,
                     ) {
                         fullSpan("section") {
-                            TabRowWithContour(
-                                tabs = listOf(
-                                    stringResource(R.string.gallery_section_mine, state.images.size),
-                                    stringResource(R.string.gallery_section_online),
-                                ),
-                                selectedTabIndex = section,
-                                onTabSelected = { section = it },
-                                modifier = Modifier.fillMaxWidth().padding(bottom = 4.dp),
-                            )
+                            Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+                                SegmentedControl(
+                                    modifier = Modifier.widthIn(max = 360.dp).fillMaxWidth(),
+                                    labels = listOf(
+                                        stringResource(R.string.gallery_section_mine, state.images.size),
+                                        stringResource(R.string.gallery_section_online),
+                                    ),
+                                    selectedIndex = section,
+                                    onSelected = { section = it },
+                                )
+                            }
                         }
                         if (online) {
-                            onlineLibraryItems(lib, groups, shown, all.size, proxy, onOpen = { onlineSheet = it })
+                            onlineLibraryItems(lib, groups, shown, all.size, proxy, onOpen = openOnline)
                         } else {
                             myImagesItems(
                                 state = state,
@@ -183,19 +197,24 @@ fun GalleryPage(
                         }
                     }
                 }
-            }
-            if (online && searchState.isResultsVisible) {
+            } else {
                 CardGrid(
-                    modifier = Modifier.couiPageScroll(page).topAppBarSearchResults(searchState).padding(horizontal = 16.dp),
+                    modifier = Modifier.couiPageScroll(page).padding(horizontal = CouiPageDefaults.horizontalMargin),
                     contentPadding = page.contentPadding,
+                    state = resultsState,
                 ) {
                     fullSpan("results") {
                         GridTitle(
-                            title = if (query.isBlank()) stringResource(R.string.online_search_tip) else stringResource(R.string.online_count, results.size),
+                            title = when {
+                                lib.loading -> stringResource(R.string.online_loading)
+                                lib.error != null -> stringResource(R.string.online_error, lib.error.orEmpty())
+                                results.isEmpty() -> stringResource(R.string.online_no_matches)
+                                else -> stringResource(R.string.online_count, results.size)
+                            },
                         )
                     }
                     items(results, key = { "r:" + it.key }) { item ->
-                        OnlineTile(item = item, proxy = proxy, onClick = { onlineSheet = item })
+                        OnlineTile(item = item, proxy = proxy, onClick = { openOnline(item) })
                     }
                 }
             }
@@ -335,7 +354,7 @@ private fun ImageSheet(
     ) {
         if (img == null) return@ActionSheet
         val cards = state.visibleCards
-        Card(modifier = Modifier.padding(bottom = 12.dp)) {
+        Group {
             CardListGroup {
                 if (cards.isEmpty()) {
                     item { BasicComponent(title = stringResource(R.string.home_cards_empty_title)) }
@@ -358,7 +377,7 @@ private fun ImageSheet(
                 }
             }
         }
-        Card(modifier = Modifier.padding(bottom = 16.dp)) {
+        Group(modifier = Modifier.padding(bottom = 16.dp)) {
             BasicComponent(
                 title = stringResource(R.string.gallery_delete),
                 titleColor = BasicComponentDefaults.titleColor(color = COUITheme.colorScheme.error),

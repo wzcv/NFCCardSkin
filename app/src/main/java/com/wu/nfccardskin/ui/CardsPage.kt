@@ -23,22 +23,13 @@ import androidx.compose.ui.res.stringArrayResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.itos.coui.layout.Group
 import com.wu.nfccardskin.R
 import com.wu.nfccardskin.core.RemoteBridge
 import com.wu.nfccardskin.core.Repository
 import com.wu.nfccardskin.core.SeenCard
 import com.wu.nfccardskin.core.SkinTarget
 import com.wu.nfccardskin.core.UiState
-import io.github.suqi8.coui.kmp.basic.BasicComponent
-import io.github.suqi8.coui.kmp.basic.BasicComponentDefaults
-import io.github.suqi8.coui.kmp.basic.Card
-import io.github.suqi8.coui.kmp.basic.CardListGroup
-import io.github.suqi8.coui.kmp.basic.Icon
-import io.github.suqi8.coui.kmp.basic.Text
-import io.github.suqi8.coui.kmp.icon.COUIIcons
-import io.github.suqi8.coui.kmp.icon.extended.Back
-import io.github.suqi8.coui.kmp.preference.PreferenceCategory
-import io.github.suqi8.coui.kmp.theme.COUITheme
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
@@ -199,7 +190,7 @@ private fun CardMenuSheet(
         onDismiss = onDismiss,
     ) {
         if (c == null) return@ActionSheet
-        Card(modifier = Modifier.padding(bottom = 16.dp)) {
+        Group(modifier = Modifier.padding(bottom = 16.dp)) {
             CardListGroup {
                 item {
                     BasicComponent(title = stringResource(R.string.edit_title), onClick = {

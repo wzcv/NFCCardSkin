@@ -13,11 +13,14 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshots.SnapshotStateList
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.ui.Modifier
+import com.itos.coui.backdrop.couiBackdrop
+import com.itos.coui.backdrop.rememberCouiBackdrop
+import com.itos.coui.menu.ProvideCouiMenuBackdrop
 import com.wu.nfccardskin.core.RemoteBridge
 import com.wu.nfccardskin.core.Repository
-import io.github.suqi8.coui.kmp.theme.COUITheme
-import io.github.suqi8.coui.kmp.theme.ColorSchemeMode
-import io.github.suqi8.coui.kmp.theme.ThemeController
 
 /** Pages pushed over the main shell (the tabs themselves are not routes). */
 sealed interface Route {
@@ -69,30 +72,35 @@ fun App() {
 
     COUITheme(controller = controller) {
         CompositionLocalProvider(LocalCouiBlurEnabled provides state.settings.blur) {
-            BackHandler(enabled = nav.canPop) { nav.pop() }
-            when (val route = nav.current) {
-                Route.Main -> MainShell(
-                    tab = tab,
-                    onTabChange = { tab = it },
-                    state = state,
-                    service = service,
-                    repo = repo,
-                    nav = nav,
-                )
-                is Route.CardEdit -> CardEditPage(url = route.url, state = state, repo = repo, nav = nav)
-                is Route.Crop -> CropPage(uri = route.uri, url = route.url, state = state, repo = repo, nav = nav)
-                is Route.PickImage -> GalleryPage(
-                    pickFor = route.url,
-                    state = state,
-                    repo = repo,
-                    nav = nav,
-                    initialSection = if (route.online) GALLERY_ONLINE else GALLERY_MINE,
-                )
-                Route.Hidden -> HiddenPage(state = state, repo = repo, nav = nav)
-                Route.CustomHook -> CustomHookPage(state = state, repo = repo, nav = nav)
-                Route.Help -> HelpPage(nav = nav)
-                Route.About -> AboutPage(state = state, repo = repo, nav = nav)
-                Route.Logos -> LogosPage(repo = repo, nav = nav)
+            val windowBackdrop = rememberCouiBackdrop(diagnosticName = "nfccardskin-window")
+            ProvideCouiMenuBackdrop(backdrop = windowBackdrop.takeIf { state.settings.blur }) {
+                Box(Modifier.fillMaxSize().then(if (state.settings.blur) Modifier.couiBackdrop(windowBackdrop) else Modifier)) {
+                    BackHandler(enabled = nav.canPop) { nav.pop() }
+                    when (val route = nav.current) {
+                        Route.Main -> MainShell(
+                            tab = tab,
+                            onTabChange = { tab = it },
+                            state = state,
+                            service = service,
+                            repo = repo,
+                            nav = nav,
+                        )
+                        is Route.CardEdit -> CardEditPage(url = route.url, state = state, repo = repo, nav = nav)
+                        is Route.Crop -> CropPage(uri = route.uri, url = route.url, state = state, repo = repo, nav = nav)
+                        is Route.PickImage -> GalleryPage(
+                            pickFor = route.url,
+                            state = state,
+                            repo = repo,
+                            nav = nav,
+                            initialSection = if (route.online) GALLERY_ONLINE else GALLERY_MINE,
+                        )
+                        Route.Hidden -> HiddenPage(state = state, repo = repo, nav = nav)
+                        Route.CustomHook -> CustomHookPage(state = state, repo = repo, nav = nav)
+                        Route.Help -> HelpPage(nav = nav)
+                        Route.About -> AboutPage(state = state, repo = repo, nav = nav)
+                        Route.Logos -> LogosPage(repo = repo, nav = nav)
+                    }
+                }
             }
         }
     }

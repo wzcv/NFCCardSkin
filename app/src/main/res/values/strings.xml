@@ -3,6 +3,8 @@
     <string name="xposed_description">自定义 ColorOS 钱包的 NFC 卡面</string>
 
     <string name="common_cancel">取消</string>
+    <string name="common_close">关闭</string>
+    <string name="common_back">返回</string>
     <string name="common_confirm">确定</string>
     <string name="common_delete">删除</string>
 
@@ -133,7 +135,8 @@
 
     <!-- Online library -->
     <string name="online_search_hint">搜索卡名、城市、IP、银行</string>
-    <string name="online_search_tip">在当前分类中搜索</string>
+    <string name="online_search_clear">清空搜索内容</string>
+    <string name="online_no_matches">当前分类中没有匹配的卡面</string>
     <string name="online_transit">交通卡</string>
     <string name="online_ip">IP 联动</string>
     <string name="online_bank">银行卡</string>
@@ -179,6 +182,9 @@
     <string name="settings_hook">替换</string>
     <string name="settings_test_mode">测试模式</string>
     <string name="settings_test_mode_summary">把所有卡面替换为测试图，用来确认模块已生效</string>
+    <string name="settings_catalog_line">卡面库线路</string>
+    <string name="settings_catalog_line_mirror">境内镜像（hi.my-api.cn）</string>
+    <string name="settings_catalog_line_main">主站（hi.zzz.moe）</string>
     <string name="settings_catalog_proxy">卡面库省流量</string>
     <string name="settings_catalog_proxy_summary">缩略图经 wsrv.nl 图片代理压缩后加载；关闭则直接加载原图。应用到卡片时总是下载原图</string>
     <string name="settings_clear_cache">清除钱包图片缓存</string>
@@ -193,6 +199,8 @@
     <string name="settings_theme_light">浅色</string>
     <string name="settings_theme_dark">深色</string>
     <string name="settings_blur">材质模糊</string>
+    <string name="settings_bottom_bar_size">底栏大小</string>
+    <string name="settings_bottom_bar_percent">%1$d%%</string>
     <string name="settings_hide_icon">隐藏桌面图标</string>
     <string name="settings_hide_icon_summary">隐藏后可在 LSPosed 模块列表中打开</string>
     <string name="settings_hide_icon_title">确定隐藏图标吗？</string>

@@ -5,10 +5,14 @@ import android.app.Application
 import android.content.ComponentCallbacks2
 import android.content.Context
 import android.content.ContextWrapper
+import android.graphics.drawable.Animatable
+import android.os.Build
 import android.os.Parcel
-import android.widget.ImageView
 import android.view.View
 import android.view.ViewGroup
+import android.widget.ImageView
+import android.widget.TextView
+import com.wu.nfccardskin.core.Constants
 import com.wu.nfccardskin.core.SkinConfig
 import com.wu.nfccardskin.core.UrlKey
 import io.github.libxposed.api.XposedInterface
@@ -26,10 +30,12 @@ import java.util.concurrent.ConcurrentHashMap
  * Card face sources (record the URL + card name for the module UI, and replace it):
  *  - `com.finshell.finui.widget.atomic.card.FinUINfcCardFaceView#showCardImg(String url, String title, boolean, int)`
  *    and `#setCardIconAndName(String url, String title, boolean, int)`: card package, home carousel, detail.
- *  - `PayCardInfo#getCardImg()` and `FinBigCardFaceView#setCardFaceUrl(String)`: transit list / detail.
+ *  - PayCardInfo, NfcCard and CardDetailRspVo: original face and display name in the card list,
+ *    NFC carousel and bank details. The getters always return the wallet's original image URL.
+ *  - FinBigCardFaceView: transit details. Smart composite backgrounds also use FinUI directly.
  *  - `com.finshell.finui.widget.atomic.card.FinCustomCardView#setCardFaceUrl(String)`.
  *
- * Sinks (replace only, nothing recorded):
+ * Image loading:
  *  - `com.finshell.finui.widget.imageview.CircleNetworkImageView`: every instance method taking a String
  *    first and returning a Glide RequestBuilder (A0 / x0 / y0 in 5.52). The shared element transition
  *    is handled before FinUI chooses between its SVG and bitmap paths.
@@ -45,6 +51,7 @@ class WalletHooker(
 ) {
     val config = HookConfig(module)
     private val transit = TransitCardFaces()
+    @Volatile private var payBrand = Build.BRAND
 
     @Volatile var installed = 0
         private set
@@ -62,7 +69,9 @@ class WalletHooker(
     fun start() {
         config.init()
         hookApplication()
-        hookTransitList()
+        hookCardModel("com.nearme.common.domain.rsp.PayCardInfo", rememberTransit = true)
+        hookCardModel("com.nearme.wallet.db.NfcCard")
+        hookCardModel("com.nearme.pay.domain.rsp.CardDetailRspVo", bankDetail = true)
         hookCardFaceViews()
         hookSmartComposite()
         hookCircleNetworkImageView()
@@ -122,6 +131,10 @@ class WalletHooker(
     }
 
     private fun onContext(ctx: Context) {
+        // Some OnePlus ROMs expose the brand through a system feature instead of Build.BRAND.
+        if (runCatching { ctx.packageManager.hasSystemFeature("com.oneplus.mobilephone") }.getOrDefault(false)) {
+            payBrand = "OnePlus"
+        }
         config.attachContext(ctx)
         val version = try {
             ctx.packageManager.getPackageInfo(ctx.packageName, 0).versionName ?: "?"
@@ -226,29 +239,36 @@ class WalletHooker(
         }
     }
 
-    // The card package hands off only appCode. Observe the URL it displays without changing the
-    // model returned to the wallet or putting a module URI into the wallet's stored card data.
-    private fun hookTransitList() {
-        val card = findClass("com.nearme.common.domain.rsp.PayCardInfo") ?: return
+    // BankCardFrameVH loads NfcCard.cardImg directly. Its Pay badge is a separate TextView.
+    // The card package and bank detail use two different response classes for this same image.
+    private fun hookCardModel(className: String, rememberTransit: Boolean = false, bankDetail: Boolean = false) {
+        val card = findClass(className) ?: return
         try {
-            val type = card.getMethod("getCardType")
-            val code = card.getMethod("getAppCode")
-            val aid = card.methods.firstOrNull { it.name == "getAid" && it.parameterCount == 0 && it.returnType == String::class.java }
-            val cardId = card.methods.firstOrNull { it.name == "getCardId" && it.parameterCount == 0 && it.returnType == String::class.java }
+            val getters = card.methods.filter { it.parameterCount == 0 && it.returnType == String::class.java }
+                .associateBy { it.name }
+            val type = getters["getCardType"]
+            val name = getters["getDisplayName"]
             hookStringResult(card.getDeclaredMethod("getCardImg")) { instance, url ->
-                // CardPackageContract.CARD_TYPE.TRAFFIC
-                if (type.invoke(instance) == "2") {
+                val cardType = type?.invoke(instance) as? String
+                if (rememberTransit && cardType == WalletCardFaces.TRANSIT) {
                     transit.rememberCard(
-                        code.invoke(instance) as? String,
+                        getters["getAppCode"]?.invoke(instance) as? String,
                         url,
-                        aid?.invoke(instance) as? String,
-                        cardId?.invoke(instance) as? String,
+                        getters["getAid"]?.invoke(instance) as? String,
+                        getters["getCardId"]?.invoke(instance) as? String,
                     )
                 }
+                val face = WalletCardFaces.fromModel(
+                    type = if (bankDetail && cardType.isNullOrBlank()) "1" else cardType,
+                    url = url,
+                    displayName = name?.invoke(instance) as? String,
+                    brand = payBrand,
+                )
+                if (face != null) config.report(face)
                 url
             }
         } catch (t: Throwable) {
-            XLog.w("Transit list unavailable, matching detail URLs only", t)
+            XLog.w("Cannot observe ${card.simpleName} card images", t)
         }
     }
 
@@ -418,6 +438,56 @@ class WalletHooker(
 
     // ---------------------------------------------------------------- image view sink
 
+    // The Pay badge is a sibling of the main image. Generic list placeholders, change cards and
+    // bank logos must never pick up the mapping for a bank frame with an empty cardImg.
+    private fun payFrame(image: Any?, placeholder: Int, url: String?): WalletCardFaces.Face? {
+        if (placeholder <= 0 || image !is ImageView || image.id <= 0) return null
+        val parent = image.parent as? ViewGroup ?: return null
+        val resources = image.resources
+        val isBankFace = runCatching {
+            resources.getResourceEntryName(placeholder) == Constants.BANK_PLACEHOLDER &&
+                resources.getResourceEntryName(image.id) == "nfc_consume_card_img"
+        }.getOrDefault(false)
+        if (!isBankFace) return null
+        val badgeId = resources.getIdentifier("nfc_consume_tv_pay_text", "id", Constants.WALLET_PACKAGE)
+        if (badgeId == 0) return null
+        val badge = parent.findViewById<View>(badgeId) as? TextView ?: return null
+        return WalletCardFaces.fromPayFrame(url, image.contentDescription?.toString(), badge.text.toString())
+    }
+
+    // SmartCompositeCardFrameVH loads a WebP and then starts a Lottie animation on the same view.
+    // With a custom face, take the wallet's static-image branch so the animation cannot cover it.
+    private fun hookSmartBackground(imageView: Class<*>) {
+        val loader = findClass("com.finshell.wallet.supercard.ui.a0") ?: return
+        val parameters = arrayOf(
+            imageView, String::class.java, String::class.java,
+            Float::class.javaPrimitiveType, Int::class.javaPrimitiveType,
+        )
+        val load = try {
+            loader.declaredMethods.firstOrNull {
+                Modifier.isStatic(it.modifiers) && it.returnType == Void.TYPE && it.parameterTypes.contentEquals(parameters)
+            }
+        } catch (t: Throwable) {
+            XLog.w("Cannot inspect smart card animation loader", t)
+            return
+        } ?: return
+        val cancelAnimation = runCatching { imageView.getMethod("cancelAnimation") }.getOrNull()
+        hookArgs(load, "SmartComposite#background") { chain, n ->
+            val url = chain.getArg(1) as? String ?: return@hookArgs null
+            val face = WalletCardFaces.smartCover(url) ?: return@hookArgs null
+            config.report(face)
+            if (config.current().replacementFor(url) == null) return@hookArgs null
+            // Taking the static-image branch skips a0.d's animation cleanup, so stop any running Lottie first.
+            (chain.getArg(0) as? ImageView)?.let { view ->
+                runCatching { (view.drawable as? Animatable)?.stop() }
+                runCatching { cancelAnimation?.invoke(view) }
+                runCatching { view.clearAnimation() }
+            }
+            // Keep the original URL for the image hook, suppress only the animation argument.
+            argsWith(chain, n, 2, null)
+        }
+    }
+
     private fun hookCircleNetworkImageView() {
         val c = findClass("com.finshell.finui.widget.imageview.CircleNetworkImageView") ?: return
         // BusDetailActivity compares both server and database refreshes against getUrl().
@@ -443,7 +513,17 @@ class WalletHooker(
                 p[3].name.startsWith("com.finshell.finui.widget.imageview.")) {
                 hookArgs(m, "CircleNetworkImageView#${m.name}") { chain, n ->
                     val url = chain.getArg(0) as? String
-                    val model = transit.modelFor(chain.thisObject, config.current(), url)
+                    val cfg = config.current()
+                    val face = url?.let(WalletCardFaces::smartCover)
+                        ?: payFrame(chain.thisObject, chain.getArg(1) as Int, url)
+                    if (face != null) config.report(face)
+                    // Let ordinary bitmap requests reach the Glide hooks with the original URL.
+                    val model = transit.modelFor(chain.thisObject, cfg, url)
+                        ?: when {
+                            face != null -> cfg.replacementFor(url?.takeIf { it.isNotBlank() } ?: face.url)
+                            url != null && url.contains(".svg", ignoreCase = true) -> replacementFor(url, cfg)
+                            else -> null
+                        }
                     model?.let { argsWith(chain, n, 0, it) }
                 }
                 continue
@@ -469,6 +549,7 @@ class WalletHooker(
         }
         if (count == 0) XLog.w("CircleNetworkImageView: no Glide builder method matched")
         hookTransitLoadFailure(c)
+        hookSmartBackground(c)
     }
 
     // The FinUI request listener receives the model and the Glide ViewTarget. Leave the wallet's

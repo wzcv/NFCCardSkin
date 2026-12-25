@@ -5,6 +5,10 @@ object Constants {
     /** ColorOS / OPPO / OnePlus / realme wallet (钱包). */
     const val WALLET_PACKAGE = "com.finshell.wallet"
 
+    // The wallet's resource ID can change between builds. Store the drawable name instead.
+    const val BANK_PLACEHOLDER = "bank_place_holder"
+    const val DEFAULT_BANK_FACE = "android.resource://$WALLET_PACKAGE/drawable/$BANK_PLACEHOLDER"
+
     const val MODULE_PACKAGE = "com.wu.nfccardskin"
 
     /** [SkinProvider] authority: images for the wallet, config pull and card reports from the hook. */

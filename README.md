@@ -1,10 +1,11 @@
 # NFC 卡面（NFCCardSkin）
 
 ColorOS 钱包（`com.finshell.wallet`）的 NFC 卡面自定义 LSPosed 模块。界面用
-[COUI](https://github.com/suqi8/coui)（ColorOS 17 组件的 Compose 实现），思路参考
+[COUI-Kit](https://github.com/ItosEO/COUI-Kit)（ColorOS 17 组件与视觉效果的 Compose 库），思路参考
 [cardface-miuix](https://github.com/MiamBao/cardface-miuix) 与
 [DIY NFC 卡面](https://github.com/Xposed-Modules-Repo/com.zhizi42.diymiuicard)。
 软件由ai辅助完成。
+旧版本：界面[COUI](https://github.com/suqi8/coui)
 
 ## 使用
 
@@ -56,7 +57,7 @@ FinUI 组件类名未混淆，按名字定位；Glide 层被混淆，按签名�
 ## 在线卡面库
 
 卡面库为HiBank
-- 目录：`https://hi.my-api.cn/api/?resource=face_ctu|face_ctu_origin|face&page=N&page_size=100`，整类拉取后本地按拼音分组排序，缓存 7 天，下拉刷新强制更新。
+- 目录线路可在设置里选择 HiBank 境内镜像（`hi.my-api.cn`）或主站（`hi.zzz.moe`）；接口为 `/api/v1/cards/traffic`、`traffic-origin`、`bank`，整类拉取后本地按拼音分组排序，缓存 7 天，下拉刷新强制更新。
 - 图片只接受 `https://storage.my-api.cn/static/images/…`；应用时下载原图（≤16 MB）、居中裁剪为 1.62:1 存入图库，**不把远程地址交给钱包**。同一张在线图只存一次。
 - 缩略图默认走 wsrv.nl 图片代理（设置里可关），代理失败自动回退原图。
 
@@ -75,9 +76,9 @@ Provider 只接受本 App 与钱包的 uid。
 
 ## 构建
 
-Android Studio（AGP 9.4 / Gradle 9.6 / Kotlin 2.4.10）。COUI 2.1.0 由 Kotlin 2.4 编译，Kotlin 不能低于 2.4。
+Android Studio（AGP 9.4 / Gradle 9.6 / Kotlin 2.4.10）。界面依赖 COUI-Kit 17.0.1，Kotlin 不能低于 2.4。
 
-`./gradlew :app:testDebugUnitTest` 覆盖配置序列化、URL 匹配、交通卡详情页的卡面选择和刷新。
+`./gradlew :app:testDebugUnitTest` 覆盖配置序列化、URL 匹配、交通卡详情页和银行卡 / 智选卡的卡面选择与刷新。
 
 ## 开源协议
 
@@ -85,5 +86,5 @@ Android Studio（AGP 9.4 / Gradle 9.6 / Kotlin 2.4.10）。COUI 2.1.0 由 Kotlin
 
 - 卡面标志图片等（`assets/card_logo`）来自 [DIY NFC 卡面](https://github.com/Xposed-Modules-Repo/com.zhizi42.diymiuicard)（GPL-3.0）。
 - 在线卡面库客户端等参考 [cardface-miuix](https://github.com/MiamBao/cardface-miuix)（GPL-3.0）。
-- `CouiPage.kt` / `CouiBlur.kt` 来自 [COUI](https://github.com/suqi8/coui)（Apache-2.0），保留原版权声明。
+- 界面组件基于 [COUI-Kit](https://github.com/ItosEO/COUI-Kit)（MPL-2.0）。
 - 不包含 ColorOS 钱包的任何代码；在线卡面图片由用户自行下载，版权归原作者。

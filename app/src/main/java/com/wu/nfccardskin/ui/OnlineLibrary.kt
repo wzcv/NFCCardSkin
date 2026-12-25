@@ -10,7 +10,9 @@ import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.GridItemSpan
@@ -20,14 +22,13 @@ import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
@@ -43,21 +44,27 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import coil3.compose.AsyncImage
+import com.itos.coui.backdrop.couiBackdrop
+import com.itos.coui.backdrop.rememberCouiBackdrop
+import com.itos.coui.chip.ChipTab
+import com.itos.coui.chip.ChipTabRow
+import com.itos.coui.chip.CouiChipTabItem
+import com.itos.coui.icons.CouiIcons
+import com.itos.coui.layout.CouiPageDefaults
+import com.itos.coui.layout.Group
+import com.itos.coui.scroll.rememberCouiOverscrollEffect
+import com.itos.coui.sheet.CouiSheetButton
+import com.itos.coui.text.CouiTextKind
+import com.itos.coui.text.Text as CouiText
 import com.wu.nfccardskin.R
 import com.wu.nfccardskin.core.Constants
 import com.wu.nfccardskin.core.Repository
 import com.wu.nfccardskin.core.UiState
 import com.wu.nfccardskin.core.catalog.CatalogCategory
+import com.wu.nfccardskin.core.catalog.CatalogLine
 import com.wu.nfccardskin.core.catalog.CatalogItem
 import com.wu.nfccardskin.core.catalog.OnlineCatalog
-import io.github.suqi8.coui.kmp.basic.BasicComponent
-import io.github.suqi8.coui.kmp.basic.Card
-import io.github.suqi8.coui.kmp.basic.CardListGroup
-import io.github.suqi8.coui.kmp.basic.Chip
-import io.github.suqi8.coui.kmp.basic.TabRow
-import io.github.suqi8.coui.kmp.basic.Text
-import io.github.suqi8.coui.kmp.preference.PreferenceCategory
-import io.github.suqi8.coui.kmp.theme.COUITheme
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 
 /** Categories of the online library, in tab order; null = local favourites. */
@@ -65,15 +72,22 @@ private val LIBRARY_TABS: List<CatalogCategory?> = listOf(CatalogCategory.TRANSI
 
 /** UI state of the online library (卡面库) inside the gallery. */
 @Stable
-class OnlineLibraryState internal constructor(private val catalog: OnlineCatalog) {
+class OnlineLibraryState internal constructor(
+    private val catalog: OnlineCatalog,
+    initialLine: CatalogLine,
+) {
     var tab by mutableIntStateOf(0)
         private set
     var group by mutableStateOf<String?>(null)
+    // Keep the selected group in view while the search results replace the browsing grid.
+    val groupScroll = LazyListState()
     var loading by mutableStateOf(false)
         private set
     var error by mutableStateOf<String?>(null)
         private set
-    private val loaded = mutableStateMapOf<CatalogCategory, List<CatalogItem>>()
+    private var activeLine by mutableStateOf(initialLine)
+    private var loadToken = 0
+    private val loaded = mutableStateMapOf<Pair<CatalogLine, CatalogCategory>, List<CatalogItem>>()
     private var favorites by mutableStateOf(catalog.favorites())
 
     val category: CatalogCategory? get() = LIBRARY_TABS[tab]
@@ -82,13 +96,17 @@ class OnlineLibraryState internal constructor(private val catalog: OnlineCatalog
     val items: List<CatalogItem>
         get() = when (val c = category) {
             null -> favorites
-            else -> loaded[c].orEmpty()
+            else -> loaded[activeLine to c].orEmpty()
         }
 
     fun selectTab(index: Int) {
         if (index == tab) return
+        loadToken++
         tab = index
         group = null
+        groupScroll.requestScrollToItem(0)
+        loading = false
+        error = null
     }
 
     fun isFavorite(item: CatalogItem): Boolean = favorites.any { it.key == item.key }
@@ -96,30 +114,57 @@ class OnlineLibraryState internal constructor(private val catalog: OnlineCatalog
     fun toggleFavorite(item: CatalogItem) {
         catalog.setFavorite(item, !isFavorite(item))
         favorites = catalog.favorites()
+        if (category == null && favorites.none { it.group == group }) group = null
     }
 
-    suspend fun load(force: Boolean) {
+    suspend fun load(force: Boolean, line: CatalogLine = activeLine) {
+        val token = ++loadToken
+        activeLine = line
         val c = category
         if (c == null) {
+            loading = false
+            error = null
             favorites = catalog.favorites()
+            if (favorites.none { it.group == group }) group = null
             return
         }
-        if (!force && loaded.containsKey(c)) return
+        val cacheKey = line to c
+        if (!force && loaded.containsKey(cacheKey)) {
+            loading = false
+            error = null
+            if (loaded[cacheKey].orEmpty().none { it.group == group }) group = null
+            return
+        }
         loading = true
         error = null
-        runCatching { catalog.load(c, force) }
-            .onSuccess { loaded[c] = it }
-            .onFailure { error = it.message ?: it.javaClass.simpleName }
-        loading = false
+        try {
+            val items = catalog.load(c, line, force)
+            loaded[cacheKey] = items
+            if (token == loadToken && category == c && activeLine == line && items.none { it.group == group }) {
+                group = null
+            }
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (failure: Exception) {
+            if (token == loadToken && category == c && activeLine == line) {
+                error = failure.message ?: failure.javaClass.simpleName
+            }
+        } finally {
+            if (token == loadToken) loading = false
+        }
     }
 }
 
 /** The library state; loads the current category whenever the library is [active]. */
 @Composable
-fun rememberOnlineLibraryState(catalog: OnlineCatalog, active: Boolean): OnlineLibraryState {
-    val s = remember(catalog) { OnlineLibraryState(catalog) }
+fun rememberOnlineLibraryState(
+    catalog: OnlineCatalog,
+    line: CatalogLine,
+    active: Boolean,
+): OnlineLibraryState {
+    val s = remember(catalog) { OnlineLibraryState(catalog, line) }
     val tab = s.tab
-    LaunchedEffect(s, active, tab) { if (active) s.load(force = false) }
+    LaunchedEffect(s, active, tab, line) { if (active) s.load(force = false, line = line) }
     return s
 }
 
@@ -135,6 +180,7 @@ fun CardGrid(
         columns = GridCells.Adaptive(minSize = 150.dp),
         modifier = modifier,
         state = state,
+        overscrollEffect = rememberCouiOverscrollEffect(),
         contentPadding = contentPadding,
         horizontalArrangement = Arrangement.spacedBy(12.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
@@ -149,7 +195,12 @@ fun LazyGridScope.fullSpan(key: String, content: @Composable () -> Unit) {
 /** Section title inside a [CardGrid] (the grid already has the 16dp page margin). */
 @Composable
 fun GridTitle(title: String, modifier: Modifier = Modifier) {
-    PreferenceCategory(title = title, modifier = modifier, insideMargin = PaddingValues(start = 8.dp, top = 8.dp, bottom = 4.dp))
+    CouiText(
+        modifier = modifier.padding(horizontal = CouiPageDefaults.rowPadding),
+        text = title,
+        kind = CouiTextKind.GroupTitle,
+        color = COUITheme.colorScheme.labelSecondary,
+    )
 }
 
 /** Category tabs, group chips and tiles of the online library. */
@@ -162,29 +213,7 @@ fun LazyGridScope.onlineLibraryItems(
     onOpen: (CatalogItem) -> Unit,
 ) {
     fullSpan("lib_tabs") {
-        TabRow(
-            tabs = listOf(
-                stringResource(R.string.online_transit),
-                stringResource(R.string.online_ip),
-                stringResource(R.string.online_bank),
-                stringResource(R.string.online_favorites),
-            ),
-            selectedTabIndex = lib.tab,
-            onTabSelected = { lib.selectTab(it) },
-            modifier = Modifier.fillMaxWidth(),
-        )
-    }
-    if (groups.size > 1) {
-        fullSpan("lib_groups") {
-            LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                item(key = "all") {
-                    Chip(selected = lib.group == null, onClick = { lib.group = null }, label = stringResource(R.string.online_group_all), count = total.toString())
-                }
-                items(groups, key = { it.first }) { (g, n) ->
-                    Chip(selected = lib.group == g, onClick = { lib.group = if (lib.group == g) null else g }, label = g, count = n.toString())
-                }
-            }
-        }
+        LibraryFilters(lib, groups, total)
     }
     fullSpan("lib_status") {
         GridTitle(
@@ -198,6 +227,52 @@ fun LazyGridScope.onlineLibraryItems(
     }
     items(shown, key = { "lib:" + it.key }) { item ->
         OnlineTile(item = item, proxy = proxy, onClick = { onOpen(item) })
+    }
+}
+
+@Composable
+private fun LibraryFilters(lib: OnlineLibraryState, groups: List<Pair<String, Int>>, total: Int) {
+    val backdrop = rememberCouiBackdrop()
+    val categories = listOf(
+        R.string.online_transit, R.string.online_ip, R.string.online_bank, R.string.online_favorites,
+    ).mapIndexed { index, label -> CouiChipTabItem(index, stringResource(label)) }
+    Box(Modifier.fillMaxWidth()) {
+        Box(Modifier.matchParentSize().couiBackdrop(backdrop).background(COUITheme.colorScheme.backgroundWithCard))
+        Column {
+            ChipTabRow(
+                modifier = Modifier.fillMaxWidth(),
+                items = categories,
+                selectedKey = lib.tab,
+                onSelectedKeyChange = { lib.selectTab(it as Int) },
+                backdrop = backdrop,
+            )
+            // Some categories contain hundreds of groups. Only render chips in the viewport.
+            if (groups.size > 1) key(lib.tab) {
+                LazyRow(
+                    modifier = Modifier.fillMaxWidth(),
+                    state = lib.groupScroll,
+                    contentPadding = PaddingValues(horizontal = CouiPageDefaults.horizontalMargin, vertical = 8.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    item {
+                        ChipTab(
+                            label = stringResource(R.string.online_group_all) + "  $total",
+                            selected = lib.group == null,
+                            onClick = { lib.group = null },
+                            backdrop = backdrop,
+                        )
+                    }
+                    items(groups, key = { it.first }) { (group, count) ->
+                        ChipTab(
+                            label = "$group  $count",
+                            selected = lib.group == group,
+                            onClick = { lib.group = if (lib.group == group) null else group },
+                            backdrop = backdrop,
+                        )
+                    }
+                }
+            }
+        }
     }
 }
 
@@ -278,6 +353,7 @@ fun OnlineItemSheet(
     SideEffect { if (item != null) last = item }
     val shown = item ?: last
     val proxy = state.settings.catalogProxy
+    val line = CatalogLine.fromPreferenceIndex(state.settings.catalogLine)
 
     fun launchBusy(block: suspend () -> Unit) {
         if (busy) return
@@ -290,21 +366,31 @@ fun OnlineItemSheet(
 
     ActionSheet(
         show = item != null,
-        title = shown?.title,
+        title = shown?.title?.ifBlank { stringResource(R.string.card_untitled) },
         onDismiss = { if (!busy) onDismiss() },
+        trailingButton = shown?.let { face ->
+            val favorite = lib.isFavorite(face)
+            CouiSheetButton(
+                onClick = { lib.toggleFavorite(face) },
+                icon = {
+                    Icon(
+                        modifier = Modifier.size(24.dp),
+                        imageVector = if (favorite) CouiIcons.Filled.Favorite else CouiIcons.Outlined.Favorite,
+                        contentDescription = stringResource(if (favorite) R.string.online_unfavorite else R.string.online_favorite),
+                        tint = if (favorite) COUITheme.colorScheme.primary else COUITheme.colorScheme.labelPrimary,
+                    )
+                },
+            )
+        },
     ) {
         val it = shown ?: return@ActionSheet
-        val isFav = lib.isFavorite(it)
         val pickName = pickFor?.let { url -> state.cards.firstOrNull { c -> c.url == url }?.let { c -> state.nameOf(c) } }
-        Column(Modifier.verticalScroll(rememberScrollState())) {
-            OnlineImage(item = it, proxy = proxy, width = 900, modifier = Modifier.fillMaxWidth())
-            Text(
-                text = listOf(it.group, it.source).filter { s -> s.isNotBlank() }.joinToString(" · "),
-                modifier = Modifier.padding(top = 8.dp, bottom = 12.dp),
-                style = COUITheme.textStyles.bodyS,
-                color = COUITheme.colorScheme.labelSecondary,
-            )
-            Card(modifier = Modifier.padding(bottom = 12.dp)) {
+        Column(Modifier.padding(bottom = CouiPageDefaults.groupSpacing)) {
+            val details = listOf(it.group, it.source).filter { label -> label.isNotBlank() }.joinToString(" · ")
+            Group(footer = details) {
+                OnlineImage(item = it, proxy = proxy, width = 900, modifier = Modifier.fillMaxWidth())
+            }
+            Group {
                 CardListGroup {
                     if (pickFor != null) {
                         item {
@@ -314,7 +400,7 @@ fun OnlineItemSheet(
                                 enabled = !busy,
                                 onClick = {
                                     launchBusy {
-                                        repo.saveOnline(it, pickFor)
+                                        repo.saveOnline(it, pickFor, line)
                                         context.toast(R.string.toast_applied)
                                         onDismiss()
                                         nav.popUntil { r -> r is Route.CardEdit }
@@ -330,7 +416,7 @@ fun OnlineItemSheet(
                             enabled = !busy,
                             onClick = {
                                 launchBusy {
-                                    val file = repo.catalog.download(it)
+                                    val file = repo.catalog.download(it, line)
                                     onDismiss()
                                     nav.push(Route.Crop(Uri.fromFile(file), pickFor))
                                 }
@@ -345,18 +431,12 @@ fun OnlineItemSheet(
                                 enabled = !busy,
                                 onClick = {
                                     launchBusy {
-                                        repo.saveOnline(it, null)
+                                        repo.saveOnline(it, null, line)
                                         context.toast(R.string.toast_saved)
                                     }
                                 },
                             )
                         }
-                    }
-                    item {
-                        BasicComponent(
-                            title = stringResource(if (isFav) R.string.online_unfavorite else R.string.online_favorite),
-                            onClick = { lib.toggleFavorite(it) },
-                        )
                     }
                     item {
                         BasicComponent(title = stringResource(R.string.online_copy_url), onClick = { context.copyText(it.imageUrl) })
@@ -365,8 +445,7 @@ fun OnlineItemSheet(
             }
             if (pickFor == null) {
                 val cards = state.visibleCards
-                PreferenceCategory(title = stringResource(R.string.gallery_apply_title))
-                Card(modifier = Modifier.padding(bottom = 16.dp)) {
+                Group(title = stringResource(R.string.gallery_apply_title)) {
                     CardListGroup {
                         if (cards.isEmpty()) {
                             item { BasicComponent(title = stringResource(R.string.home_cards_empty_title)) }
@@ -379,7 +458,7 @@ fun OnlineItemSheet(
                                     enabled = !busy,
                                     onClick = {
                                         launchBusy {
-                                            repo.saveOnline(it, c.url)
+                                            repo.saveOnline(it, c.url, line)
                                             context.toast(R.string.toast_applied)
                                             onDismiss()
                                         }
